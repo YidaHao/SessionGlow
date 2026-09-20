@@ -1,5 +1,7 @@
+import concurrent.futures
 import http.client
 import json
+import threading
 import unittest
 
 from sessionglow.server import Server
@@ -32,3 +34,27 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.request("/opencode", b"{}", {"Origin": "https://example.com"})[0], 403)
         self.assertEqual(self.request("/opencode", b"{}", {"Content-Length": "9999999"})[0], 413)
         self.assertTrue(self.server.events.empty())
+
+    def test_simultaneous_project_heartbeats_meet_plugin_deadline(self):
+        count = 24
+        gate = threading.Barrier(count)
+
+        def heartbeat(index):
+            connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=0.6)
+            try:
+                gate.wait(timeout=5)
+                payload = {"instance_id": f"project-{index}", "sequence": 1, "sessions": []}
+                connection.request("POST", "/opencode", json.dumps(payload), {"Content-Type": "application/json"})
+                response = connection.getresponse()
+                response.read()
+                return response.status
+            except (OSError, http.client.HTTPException) as exc:
+                return type(exc).__name__
+            finally:
+                connection.close()
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=count) as pool:
+            results = list(pool.map(heartbeat, range(count)))
+        self.assertEqual(results, [204] * count)
+        received = {self.server.events.get(timeout=1)["instance_id"] for _ in range(count)}
+        self.assertEqual(received, {f"project-{index}" for index in range(count)})

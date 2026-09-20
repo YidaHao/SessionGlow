@@ -258,7 +258,7 @@ class Panel(QWidget):
         painter.setPen(color(rgb, 225))
         painter.drawText(QRectF(289, y + 8, 91, 20), Qt.AlignRight | Qt.AlignVCenter, LABELS[row["state"]])
         tube = QRectF(38, y + 35, self.width() - 76, 26)
-        self.draw_tube(painter, tube, motion, values, now, row["connected"])
+        self.draw_tube(painter, tube, motion, values, now)
         painter.setFont(font(7))
         painter.setPen(QColor("#748598"))
         project = Path(row["project"]).name if row["project"] else row["id"][:12]
@@ -272,7 +272,7 @@ class Panel(QWidget):
                          painter.fontMetrics().elidedText(extra, Qt.ElideRight, 179))
         painter.restore()
 
-    def draw_tube(self, painter, rect, motion, values, now, connected):
+    def draw_tube(self, painter, rect, motion, values, now):
         rgb, amp, _, jitter, particles, liquid, brightness = values[:3], *values[3:]
         intensity = self.settings["intensity"]
         clock = now - self.origin_time
@@ -294,8 +294,6 @@ class Panel(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(cavity, 7, 7)
         painter.setClipPath(clip)
-        if not connected:
-            painter.setOpacity(0.45)
         glow = QRadialGradient(cavity.center(), cavity.width() * 0.55)
         glow.setColorAt(0, color(rgb, 20 * brightness * intensity))
         glow.setColorAt(1, color(rgb, 0))
@@ -395,7 +393,6 @@ class Panel(QWidget):
             painter.setBrush(QColor(232, 252, 255, round(220 * strength)))
             painter.drawEllipse(p, 0.8 + (i % 3) * 0.16, 0.8 + (i % 3) * 0.16)
         painter.setClipping(False)
-        painter.setOpacity(1)
         painter.setPen(QPen(QColor(211, 231, 243, 38), 0.8))
         painter.drawLine(QPointF(rect.left() + 14, rect.top() + 3), QPointF(rect.right() - 14, rect.top() + 3))
         for x in (rect.left() - 1, rect.right() - 5):

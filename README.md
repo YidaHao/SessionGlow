@@ -45,7 +45,7 @@ All animation stays inside the panel. Create tasks and answer permissions in Ope
 | 🟢 Done | Slowly flowing green liquid; no electricity or particles | The task has finished |
 | 🔴 Failed | A nearly straight, slightly trembling current; particles stop | Terminal failure or cancellation |
 
-Transitions take about **0.8 seconds** and continue from the current frame when interrupted. Gray means no reliable result is available. Disconnection preserves and dims the last state; it is not treated as completion.
+Transitions take about **0.8 seconds** and continue from the current frame when interrupted. Gray means no reliable result is available. Disconnection is indicated in the row caption while preserving the last state's color and brightness; it is not treated as completion.
 
 ## Quick start
 

@@ -8,6 +8,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    # Project timers often fire together. The default backlog of 5 drops bursts;
+    # TCP's next SYN retry arrives after the plugin's 600 ms request deadline.
+    request_queue_size = 128
 
     def __init__(self, port=8790):
         self.events = queue.Queue(128)
