@@ -13,6 +13,9 @@ class SessionStore:
     def __init__(self, cache=None):
         self.cache = Path(cache) if cache else None
         self.sessions = {}
+        # User-owned acknowledgements, keyed by the task's start time. Plugin
+        # snapshots carry only Agent state and cannot write these markers.
+        self.reviews = {}
         self.instances = {}
         self.dirty = False
         if self.cache:
@@ -22,6 +25,10 @@ class SessionStore:
                     row = self.validate(raw)
                     if row:
                         self.sessions[row["id"]] = row
+                        marker = raw.get("reviewed_task")
+                        if (row["state"] == "done" and not row["parent_id"]
+                                and type(marker) in (int, float) and marker == row["last_started"]):
+                            self.reviews[row["id"]] = marker
             except (OSError, ValueError):
                 pass
 
@@ -84,18 +91,38 @@ class SessionStore:
         for sid in removed:
             if sid in self.sessions:
                 del self.sessions[sid]
+                self.reviews.pop(sid, None)
                 self.dirty = True
         for row in validated:
             old = self.sessions.get(row["id"])
             if old is None or row["updated_at"] >= old["updated_at"]:
                 if old:
                     row["last_started"] = max(old["last_started"], row["last_started"])
+                if row["id"] in self.reviews and (row["state"] != "done"
+                                                   or row["last_started"] != self.reviews[row["id"]]):
+                    self.reviews.pop(row["id"])
+                    self.dirty = True
                 if row != old:
                     self.sessions[row["id"]] = row
                     self.dirty = True
+                if row["state"] in ("running", "waiting"):
+                    # A resumed descendant makes the reviewed result stale,
+                    # even if its main session has not reported busy yet.
+                    parent = row["parent_id"]
+                    visited = {row["id"]}
+                    while parent and parent not in visited:
+                        visited.add(parent)
+                        ancestor = self.sessions.get(parent)
+                        if not ancestor:
+                            break
+                        if parent in self.reviews and row["updated_at"] >= ancestor["last_started"]:
+                            self.reviews.pop(parent)
+                            self.dirty = True
+                        parent = ancestor["parent_id"]
         if len(self.sessions) > 512:
             ordered = sorted(self.sessions.values(), key=lambda r: r["updated_at"], reverse=True)
             self.sessions = {r["id"]: r for r in ordered[:512]}
+            self.reviews = {sid: stamp for sid, stamp in self.reviews.items() if sid in self.sessions}
         return True
 
     def connected_ids(self, now=None):
@@ -143,16 +170,34 @@ class SessionStore:
                     row["detail"] = next((r["detail"] for r in family if r["state"] == "waiting"), "")
                 elif any(r["state"] == "running" for r in family):
                     state = "running"
-            row.update(state=state, connected=root["id"] in connected,
+            reviewed = state == "done" and self.reviews.get(root["id"]) == root["last_started"]
+            row.update(state="reviewed" if reviewed else state, agent_state=state, reviewed=reviewed,
+                       connected=root["id"] in connected,
                        children=sum(r["state"] in ("running", "waiting") and r["id"] in connected for r in children))
             result.append(row)
         return result
+
+    def set_reviewed(self, sid, task_started, reviewed, now=None):
+        """Reject stale UI actions and active/failed tasks; never change Agent state."""
+        if type(reviewed) is not bool or type(task_started) not in (int, float):
+            return False
+        row = next((r for r in self.rows(limit=512, now=now) if r["id"] == sid), None)
+        if not row or row["last_started"] != task_started or row["agent_state"] != "done":
+            return False
+        if reviewed:
+            self.reviews[sid] = task_started
+        else:
+            self.reviews.pop(sid, None)
+        self.dirty = True
+        return True
 
     def save(self):
         if not self.cache or not self.dirty:
             return
         self.cache.parent.mkdir(parents=True, exist_ok=True)
         temp = self.cache.with_suffix(".tmp")
-        temp.write_text(json.dumps(list(self.sessions.values()), ensure_ascii=False, indent=2))
+        rows = [dict(row, reviewed_task=self.reviews[sid]) if sid in self.reviews else row
+                for sid, row in self.sessions.items()]
+        temp.write_text(json.dumps(rows, ensure_ascii=False, indent=2))
         temp.replace(self.cache)
         self.dirty = False

@@ -53,6 +53,8 @@ PYTHONPATH=. /usr/bin/python3 tests/smoke_desktop.py
 
 This briefly moves/clicks its own panel and restores the pointer and focus. Run it while you are not using the mouse.
 
+`/usr/bin/python3 tests/smoke_review.py` additionally launches an isolated app on a random port with a temporary cache, exercises actual review/unreview clicks, restarts it to check persistence, and verifies the next task requires a new acknowledgement. It uses synthetic sessions only and restores pointer/focus afterwards.
+
 ## Code map
 
 | Location | Responsibility |
@@ -73,6 +75,8 @@ Use `curl -s http://127.0.0.1:8790/health` to check the actual server endpoint, 
 Add focused event tests in `tests/plugin.test.mjs` or aggregation tests in `tests/test_model.py`. Cover ordering, parent/child relations and terminal errors when they are affected. A generic tool error is not a terminal task failure, and a lost connection is not task completion.
 
 Do not log or send prompt bodies, model responses, tool arguments or credentials. Use synthetic titles and messages in tests and examples. Metadata reads during bootstrap must not delay or overwrite live state.
+
+Review acknowledgements belong to the local user. The model keeps Agent state (`done`) separate from its rendered `reviewed` state and binds the acknowledgement to `last_started`. Network snapshots cannot write local review markers. Test restart, duplicate heartbeat, a new task, an active descendant and stale menu actions when changing this logic.
 
 ## New platforms
 

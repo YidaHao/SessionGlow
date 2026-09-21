@@ -13,7 +13,8 @@ from PyQt5.QtWidgets import (QActionGroup, QApplication, QDialog, QDialogButtonB
 from .motion import Motion, wave
 
 
-LABELS = {"unknown": "待机", "running": "进行中", "failed": "任务失败", "done": "已完成", "waiting": "待确认"}
+LABELS = {"unknown": "待机", "running": "进行中", "failed": "任务失败", "done": "已完成",
+          "waiting": "待确认", "reviewed": "✓ 已审阅"}
 
 
 def color(rgb, alpha=255):
@@ -29,10 +30,14 @@ class Panel(QWidget):
     HEADER = 76
     ROW = 91
 
-    def __init__(self, settings, save_settings, demo=False):
+    def __init__(self, settings, save_settings, demo=False, review_session=None):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint)
         self.settings, self.save_settings = settings, save_settings
         self.demo = demo
+        self.review_session = review_session
+        self.review_effects = {}
+        self.pressed_tube = None
+        self.row_menu = None
         self.rows = []
         self.motions = {}
         self.connections = 0
@@ -168,6 +173,9 @@ class Panel(QWidget):
         retained = {r["id"] for r in rows}
         self.motions = {key: value for key, value in self.motions.items() if key in retained}
         self.positions = {key: value for key, value in self.positions.items() if key in retained}
+        self.review_effects = {key: value for key, value in self.review_effects.items()
+                               if key in retained and now - value[0] < 0.9
+                               and next(r for r in rows if r["id"] == key)["state"] in ("done", "reviewed")}
         if self.isVisible():
             self.update()
 
@@ -259,6 +267,7 @@ class Panel(QWidget):
         painter.drawText(QRectF(289, y + 8, 91, 20), Qt.AlignRight | Qt.AlignVCenter, LABELS[row["state"]])
         tube = QRectF(38, y + 35, self.width() - 76, 26)
         self.draw_tube(painter, tube, motion, values, now)
+        self.draw_review_effect(painter, tube, row["id"], now)
         painter.setFont(font(7))
         painter.setPen(QColor("#748598"))
         project = Path(row["project"]).name if row["project"] else row["id"][:12]
@@ -267,13 +276,15 @@ class Panel(QWidget):
             extra = "连接中断 · 上次状态"
         elif row.get("children"):
             extra = f"{row['children']} 个子任务" + (" · " + extra if extra else "")
+        elif self.review_session and row["state"] in ("done", "reviewed"):
+            extra = "点击灯管标记已审阅" if row["state"] == "done" else "右键可标记未审阅"
         painter.drawText(QRectF(38, y + 63, 165, 14), painter.fontMetrics().elidedText(project, Qt.ElideRight, 165))
         painter.drawText(QRectF(202, y + 63, 179, 14), Qt.AlignRight,
                          painter.fontMetrics().elidedText(extra, Qt.ElideRight, 179))
         painter.restore()
 
     def draw_tube(self, painter, rect, motion, values, now):
-        rgb, amp, _, jitter, particles, liquid, brightness = values[:3], *values[3:]
+        rgb, amp, _, jitter, particles, liquid, brightness, empty = values[:3], *values[3:]
         intensity = self.settings["intensity"]
         clock = now - self.origin_time
         painter.save()
@@ -298,19 +309,25 @@ class Panel(QWidget):
         glow.setColorAt(0, color(rgb, 20 * brightness * intensity))
         glow.setColorAt(1, color(rgb, 0))
         painter.fillRect(cavity, glow)
-        if liquid > 0.001:
-            level = cavity.bottom() - cavity.height() * liquid
+        water_opacity = liquid
+        if water_opacity > 0.001:
+            # Reviewing dissolves liquid throughout the cavity, not by draining
+            # the waterline. Keep it green until the last particles disappear.
+            water_rgb = tuple(component + (green - component) * empty
+                              for component, green in zip(rgb, (53, 221, 160)))
+            fill_ratio = min(1, liquid + empty)
+            level = cavity.bottom() - cavity.height() * fill_ratio
             fill = QPainterPath(QPointF(cavity.left(), cavity.bottom()))
             for i in range(65):
                 x = i / 64
-                surface = level + math.sin(x * 9 + clock * 0.65) * (1 - liquid) * 2
+                surface = level + math.sin(x * 9 + motion.phase * 1.5) * (1 - fill_ratio) * 2
                 fill.lineTo(cavity.left() + x * cavity.width(), surface)
             fill.lineTo(cavity.right(), cavity.bottom())
             fill.closeSubpath()
             water = QLinearGradient(cavity.topLeft(), cavity.bottomLeft())
-            water.setColorAt(0, color(rgb, 205 * liquid))
-            water.setColorAt(0.5, color(rgb, 117 * liquid))
-            water.setColorAt(1, color(rgb, 185 * liquid))
+            water.setColorAt(0, color(water_rgb, 205 * water_opacity))
+            water.setColorAt(0.5, color(water_rgb, 117 * water_opacity))
+            water.setColorAt(1, color(water_rgb, 185 * water_opacity))
             painter.setPen(Qt.NoPen)
             painter.setBrush(water)
             painter.drawPath(fill)
@@ -320,13 +337,13 @@ class Panel(QWidget):
                 ribbon = QPainterPath()
                 for i in range(65):
                     x = i / 64
-                    py = cavity.center().y() + math.sin(x * 8 + clock * 0.4 + band * 2) * 5
+                    py = cavity.center().y() + math.sin(x * 8 + motion.phase + band * 2) * 5
                     point = QPointF(cavity.left() + x * cavity.width(), py)
                     ribbon.moveTo(point) if i == 0 else ribbon.lineTo(point)
-                painter.setPen(QPen(QColor(168, 255, 218, round(15 * liquid)), 3 + band * 2))
+                painter.setPen(QPen(QColor(168, 255, 218, round(15 * water_opacity)), 3 + band * 2))
                 painter.drawPath(ribbon)
             painter.restore()
-        electric = 1 - liquid
+        electric = (1 - liquid) * (1 - empty)
         # Amplitude already eases between states: the extra strands and free
         # particles fade with it instead of popping on/off at a state boundary.
         activity = min(1, max(0, amp / 0.48))
@@ -401,7 +418,90 @@ class Panel(QWidget):
             painter.drawRoundedRect(QRectF(x, rect.top() + 7, 6, 12), 2, 2)
         painter.restore()
 
+    def draw_review_effect(self, painter, rect, sid, now):
+        effect = self.review_effects.get(sid)
+        if effect is None:
+            return
+        started, point, _ = effect
+        elapsed = now - started
+        if not 0 <= elapsed < 0.9:
+            return
+        progress = self.motions[sid].values(now)[9]
+        if not 0 < progress < 1:
+            return
+        painter.save()
+        cavity = rect.adjusted(5, 3, -5, -3)
+        clip = QPainterPath()
+        clip.addRoundedRect(cavity, 7, 7)
+        painter.setClipPath(clip)
+        painter.setPen(Qt.NoPen)
+        strength = math.sin(math.pi * progress) ** 0.8
+        # Fixed seeds tied to the continuous empty parameter let an interrupted
+        # undo gather the same droplets back without changing their positions.
+        origin_x = rect.left() + point.x()
+        for i in range(88):
+            seed = i * 2.39996323
+            x = cavity.left() + ((i % 22 + 0.5 + 0.22 * math.sin(seed)) / 22) * cavity.width()
+            y = cavity.top() + ((i // 22 + 0.5 + 0.18 * math.cos(seed)) / 4) * cavity.height()
+            direction = -1 if x < origin_x else 1
+            x += progress * (direction * (9 + i % 11) + math.sin(seed) * 8)
+            y += progress * math.cos(seed) * (5 + i % 7)
+            radius = (1.1 + i % 4 * 0.28) * (1 - progress * 0.6)
+            center = QPointF(x, y)
+            painter.setBrush(QColor(68, 242, 173, round(35 * strength)))
+            painter.drawEllipse(center, radius * 2.2, radius * 2.2)
+            painter.setBrush(QColor(118 + i % 3 * 22, 250, 189 + i % 3 * 12, round(230 * strength)))
+            painter.drawEllipse(center, radius, radius)
+        painter.restore()
+
+    def row_at(self, point, tube_only=False):
+        # Hit-test actual animated positions, including during row reordering.
+        for row in reversed(self.rows[:self.settings["max_sessions"]]):
+            y = self.positions[row["id"]]
+            rect = (QRectF(38, y + 35, self.width() - 76, 26) if tube_only
+                    else QRectF(23, y, self.width() - 46, self.ROW - 10))
+            if rect.contains(QPointF(point)):
+                return row
+        return None
+
+    def mark_reviewed(self, sid, task_started, reviewed, point=None):
+        row = next((r for r in self.rows if r["id"] == sid), None)
+        expected = "done" if reviewed else "reviewed"
+        if (not self.review_session or not row or row["state"] != expected
+                or row.get("last_started", 0) != task_started):
+            return False
+        if not self.review_session(sid, task_started, reviewed):
+            return False
+        target = "reviewed" if reviewed else "done"
+        self.update_rows([dict(r, state=target, reviewed=reviewed) if r["id"] == sid else r
+                          for r in self.rows], self.connections)
+        now = time.monotonic()
+        previous = self.review_effects.get(sid)
+        if previous and now - previous[0] < 0.9:
+            point = previous[1]
+        self.review_effects[sid] = (now, point or QPointF((self.width() - 76) / 2, 13), reviewed)
+        return True
+
+    def open_row_menu(self, row, position):
+        if not self.review_session or row["state"] not in ("done", "reviewed"):
+            return
+        if self.row_menu:
+            self.row_menu.close()
+            self.row_menu.deleteLater()
+        menu = self.row_menu = QMenu(self)
+        reviewed = row["state"] == "done"
+        label = "标记为已审阅" if reviewed else "标记为未审阅（恢复已完成）"
+        action = menu.addAction(label)
+        action.triggered.connect(lambda: self.mark_reviewed(row["id"], row.get("last_started", 0), reviewed))
+        menu.popup(position)
+
     def mousePressEvent(self, event):
+        self.pressed_tube = None
+        if event.button() == Qt.RightButton:
+            row = self.row_at(event.pos())
+            if row:
+                self.open_row_menu(row, event.globalPos())
+            return
         if event.button() != Qt.LeftButton:
             return
         if QRectF(366, 17, 32, 32).contains(event.pos()):
@@ -410,20 +510,34 @@ class Panel(QWidget):
             self.menu.popup(event.globalPos())
         elif event.pos().y() < self.HEADER:
             self.drag = event.globalPos() - self.frameGeometry().topLeft()
+        else:
+            row = self.row_at(event.pos(), tube_only=True)
+            if row and row["state"] == "done" and self.review_session:
+                self.pressed_tube = (row["id"], row.get("last_started", 0), event.pos())
 
     def mouseMoveEvent(self, event):
         if self.drag is not None:
             self.move(event.globalPos() - self.drag)
             return
-        index = int((event.pos().y() - self.HEADER) // self.ROW)
-        if 0 <= index < len(self.rows):
-            row = self.rows[index]
-            self.setToolTip(f"{row['title']}\n{row['project']}\n{row['id']}\n{row.get('detail', '')}")
+        row = self.row_at(event.pos())
+        clickable = row and row["state"] in ("done", "reviewed") and self.review_session
+        self.setCursor(Qt.PointingHandCursor if clickable and self.row_at(event.pos(), tube_only=True) else Qt.ArrowCursor)
+        if row:
+            hint = ("点击灯管标记为已审阅" if row["state"] == "done" else "右键选择“标记为未审阅”") if clickable else ""
+            self.setToolTip(f"{row['title']}\n{row['project']}\n{row['id']}\n{row.get('detail', '')}\n{hint}".rstrip())
         else:
             self.setToolTip("拖动标题栏移动面板")
 
-    def mouseReleaseEvent(self, _):
+    def mouseReleaseEvent(self, event):
+        pressed, self.pressed_tube = self.pressed_tube, None
         if self.drag is not None:
             self.drag = None
             self.settings["position"] = [self.x(), self.y()]
             self.save_settings()
+        elif pressed and event.button() == Qt.LeftButton:
+            sid, task_started, start = pressed
+            row = self.row_at(event.pos(), tube_only=True)
+            if (row and row["id"] == sid
+                    and (event.pos() - start).manhattanLength() <= QApplication.startDragDistance()):
+                local = QPointF(event.pos()) - QPointF(38, self.positions[sid] + 35)
+                self.mark_reviewed(sid, task_started, True, local)

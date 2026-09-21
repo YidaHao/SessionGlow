@@ -85,7 +85,7 @@ class MotionTest(unittest.TestCase):
     def test_all_transitions_start_at_exact_current_frame(self):
         motion = Motion(0)
         now = 0.0
-        for state in ("running", "waiting", "failed", "done", "running"):
+        for state in ("running", "waiting", "failed", "done", "reviewed", "done", "reviewed", "running"):
             now += 0.21  # Interrupt previous transitions while they are still in flight.
             before = motion.values(now)
             phase, travel = motion.phase, motion.travel
@@ -106,6 +106,113 @@ class MotionTest(unittest.TestCase):
         values = motion.values(3)
         self.assertEqual(values[6], 0)
         self.assertEqual(values[7], 1)
+
+    def test_reviewed_is_empty_without_light_liquid_or_particle_travel(self):
+        motion = Motion(0)
+        motion.change("done", 0)
+        before = motion.values(1)
+        motion.change("reviewed", 1)
+        self.assertEqual(motion.values(1), before)
+        self.assertEqual(motion.values(2), TARGETS["reviewed"])
+        self.assertEqual(motion.values(2)[3:9], (0, 0, 0, 0, 0, 0))
+        self.assertEqual(motion.values(2)[9], 1)
+        motion.advance(2)
+        phase, travel = motion.phase, motion.travel
+        motion.advance(2.1)
+        self.assertEqual((phase, travel), (motion.phase, motion.travel))
+        motion.change("done", 3)
+        self.assertEqual(motion.values(3), TARGETS["reviewed"])
+        self.assertEqual(motion.values(4), TARGETS["done"])
+
+
+class ReviewTest(unittest.TestCase):
+    def test_review_heartbeat_restore_and_unread_round_trip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "sessions.json"
+            store = SessionStore(cache)
+            data = [row(state="done"), row("other", "failed", started=90)]
+            store.receive(packet(data), 0)
+            ordering = [r["id"] for r in store.rows(now=0)]
+            self.assertTrue(store.set_reviewed("main", 100, True, now=1))
+            store.receive(packet([row(state="done", updated=120)], 2), 2)
+            store.save()
+            restored = SessionStore(cache)
+            reviewed = restored.rows(now=3)[0]
+            self.assertEqual(reviewed["state"], "reviewed")
+            self.assertEqual(reviewed["agent_state"], "done")
+            self.assertEqual(restored.sessions["main"]["state"], "done")
+            self.assertFalse(reviewed["connected"])
+            self.assertTrue(restored.set_reviewed("main", 100, False, now=4))
+            restored.save()
+            restored = SessionStore(cache)
+            self.assertEqual(restored.rows()[0]["state"], "done")
+            self.assertEqual([r["id"] for r in restored.rows()], ordering)
+
+    def test_new_task_clears_review_even_if_running_update_was_missed(self):
+        for state, started in (("running", 200), ("done", 200), ("running", 100)):
+            with self.subTest(state=state, started=started):
+                store = SessionStore()
+                store.receive(packet([row(state="done")]), 0)
+                store.set_reviewed("main", 100, True, now=1)
+                store.receive(packet([row(state=state, started=started, updated=210)], 2), 2)
+                self.assertEqual(store.reviews, {})
+                store.receive(packet([row(state="done", started=started, updated=220)], 3), 3)
+                self.assertEqual(store.rows()[0]["state"], "done")
+
+    def test_stale_snapshot_cannot_clear_and_stale_click_cannot_set_review(self):
+        store = SessionStore()
+        store.receive(packet([row(state="done", updated=150)]), 0)
+        store.set_reviewed("main", 100, True, now=1)
+        store.receive(packet([row(updated=120)], instance="stale"), 2)
+        self.assertEqual(store.rows()[0]["state"], "reviewed")
+        store.receive(packet([row(state="done", started=200, updated=250)], 2), 3)
+        self.assertFalse(store.set_reviewed("main", 100, True, now=4))
+        self.assertFalse(store.set_reviewed("main", 100, False, now=4))
+        self.assertEqual(store.rows()[0]["state"], "done")
+
+    def test_only_completed_main_sessions_can_be_reviewed(self):
+        for state in ("running", "waiting", "failed", "unknown"):
+            store = SessionStore()
+            store.receive(packet([row(state=state)]), 0)
+            self.assertFalse(store.set_reviewed("main", 100, True, now=1), state)
+        store = SessionStore()
+        store.receive(packet([row(), row("child", "done", parent="main")]), 0)
+        self.assertFalse(store.set_reviewed("child", 100, True, now=1))
+        self.assertFalse(store.set_reviewed("missing", 100, True))
+
+    def test_resumed_child_invalidates_review_and_blocks_review_until_done(self):
+        store = SessionStore()
+        main = row(state="done")
+        store.receive(packet([main]), 0)
+        store.set_reviewed("main", 100, True, now=1)
+        child = row("child", "running", updated=120, parent="main")
+        store.receive(packet([child], 2), 2)
+        self.assertNotIn("main", store.reviews)
+        self.assertEqual(store.rows(now=2)[0]["state"], "running")
+        self.assertFalse(store.set_reviewed("main", 100, True, now=2))
+        store.receive(packet([main, dict(child, state="done", updated_at=130)], 3), 3)
+        self.assertEqual(store.rows(now=3)[0]["state"], "done")
+
+    def test_markers_are_local_and_deleted_with_sessions(self):
+        store = SessionStore()
+        store.receive(packet([dict(row(state="done"), reviewed_task=100)]), 0)
+        self.assertEqual(store.rows()[0]["state"], "done")
+        self.assertFalse(store.receive(packet([row(state="reviewed")], 2), 1))
+        store.set_reviewed("main", 100, True)
+        store.receive(packet([], 2, removed=["main"]), 2)
+        self.assertEqual(store.reviews, {})
+
+    def test_old_cache_and_zero_task_stamp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "history.json"
+            store = SessionStore(cache)
+            store.receive(packet([row(state="done", started=0)]), 0)
+            store.save()
+            restored = SessionStore(cache)
+            self.assertEqual(restored.rows()[0]["state"], "done")
+            self.assertTrue(restored.set_reviewed("main", 0, True))
+            restored.save()
+            self.assertEqual(SessionStore(cache).rows()[0]["state"], "reviewed")
 
 
 if __name__ == "__main__":

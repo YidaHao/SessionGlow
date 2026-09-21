@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QPoint, Qt
 from PyQt5.QtGui import QImage
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
@@ -97,6 +97,120 @@ class PanelTest(unittest.TestCase):
             self.assertNotEqual(baseline.copy(*caption), disconnected.copy(*caption))
             self.assertEqual(baseline.copy(*caption), reconnected.copy(*caption))
             self.assertEqual(before_motion, {key: (m.phase, m.travel, m.state) for key, m in self.panel.motions.items()})
+
+    def install_review_store(self):
+        store = SessionStore()
+        store.receive({"instance_id": "test", "sequence": 1, "sessions": demo_rows()})
+        self.panel.review_session = store.set_reviewed
+        self.panel.update_rows(store.rows(), 1)
+        return store
+
+    def test_click_review_and_context_unread_keep_order_and_motion(self):
+        store = self.install_review_store()
+        point = QPoint(170, self.panel.HEADER + 2 * self.panel.ROW + 48)
+        ordering = [r["id"] for r in self.panel.rows]
+        motion = self.panel.motions["demo-2"]
+        with patch("sessionglow.panel.time.monotonic", return_value=motion.since + 1):
+            before = motion.values(time.monotonic())
+            QTest.mouseClick(self.panel, Qt.LeftButton, pos=point)
+            self.assertEqual(store.rows()[2]["state"], "reviewed")
+            self.assertEqual(self.panel.rows[2]["state"], "reviewed")
+            self.assertEqual(motion.values(time.monotonic()), before)
+        self.assertIn("demo-2", self.panel.review_effects)
+        # A second click is harmless; unread is an explicit context action.
+        QTest.mouseClick(self.panel, Qt.LeftButton, pos=point)
+        self.assertEqual(self.panel.rows[2]["state"], "reviewed")
+        QTest.mouseClick(self.panel, Qt.RightButton, pos=point)
+        menu = self.panel.row_menu
+        self.addCleanup(menu.close)
+        self.assertIn("标记为未审阅", menu.actions()[0].text())
+        menu.actions()[0].trigger()
+        menu.close()
+        self.assertEqual(store.rows()[2]["state"], "done")
+        self.assertEqual(self.panel.rows[2]["state"], "done")
+        self.assertEqual(ordering, [r["id"] for r in self.panel.rows])
+        self.assertIs(motion, self.panel.motions["demo-2"])
+
+    def test_hit_testing_uses_animated_positions_and_ignores_noncompleted_rows(self):
+        store = self.install_review_store()
+        first_tube = QPoint(180, self.panel.HEADER + 48)
+        QTest.mouseClick(self.panel, Qt.LeftButton, pos=first_tube)
+        self.assertEqual(store.reviews, {})
+        self.panel.positions["demo-0"], self.panel.positions["demo-2"] = (
+            self.panel.positions["demo-2"], self.panel.positions["demo-0"])
+        QTest.mouseClick(self.panel, Qt.LeftButton, pos=first_tube)
+        self.assertEqual(store.reviews, {"demo-2": 3})
+
+    def test_click_and_open_menu_cannot_mark_a_new_task(self):
+        store = self.install_review_store()
+        point = QPoint(170, self.panel.HEADER + 2 * self.panel.ROW + 48)
+        QTest.mouseClick(self.panel, Qt.RightButton, pos=point)
+        menu = self.panel.row_menu
+        self.addCleanup(menu.close)
+        QTest.mousePress(self.panel, Qt.LeftButton, pos=point)
+        data = [dict(r, last_started=50, updated_at=60) if r["id"] == "demo-2" else r for r in demo_rows()]
+        store.receive({"instance_id": "test", "sequence": 2, "sessions": data})
+        self.panel.update_rows(store.rows(), 1)
+        QTest.mouseRelease(self.panel, Qt.LeftButton, pos=point)
+        menu.actions()[0].trigger()
+        menu.close()
+        self.assertEqual(store.reviews, {})
+
+    def test_reviewed_tube_is_empty_static_and_refills_when_unreviewed(self):
+        self.install_review_store()
+        row = self.panel.rows[2]
+        motion = self.panel.motions[row["id"]]
+        now = time.monotonic() + 1
+        with patch("sessionglow.panel.time.monotonic", return_value=now):
+            before = self.render()
+            self.panel.mark_reviewed(row["id"], row["last_started"], True)
+        with patch("sessionglow.panel.time.monotonic", return_value=now + 1):
+            empty = self.render()
+            self.assertEqual(motion.values(now + 1)[6], 0)
+            self.assertEqual(motion.values(now + 1)[7], 0)
+            self.assertEqual(motion.values(now + 1)[8], 0)
+            self.assertEqual(motion.values(now + 1)[9], 1)
+        y = self.panel.HEADER + 2 * self.panel.ROW + 48
+        sample = empty.pixelColor(201, y)
+        self.assertLess(max(sample.red(), sample.green(), sample.blue()), 55)
+        tube = (38, y - 13, self.panel.width() - 76, 26)
+        self.assertNotEqual(before.copy(*tube), empty.copy(*tube))
+        with patch("sessionglow.panel.time.monotonic", return_value=now + 10):
+            self.assertEqual(empty.copy(*tube), self.render().copy(*tube))
+            self.panel.mark_reviewed(row["id"], row["last_started"], False)
+        with patch("sessionglow.panel.time.monotonic", return_value=now + 11):
+            restored = self.render().pixelColor(201, y)
+            self.assertGreater(restored.green(), restored.blue())
+
+    def test_undo_during_particle_dissolve_preserves_the_current_frame(self):
+        self.install_review_store()
+        now = time.monotonic() + 1
+        point = QPoint(75, 13)
+        with patch("sessionglow.panel.time.monotonic", return_value=now):
+            self.panel.mark_reviewed("demo-2", 3, True, point)
+        with patch("sessionglow.panel.time.monotonic", return_value=now + 0.35):
+            before = self.render()
+            self.panel.mark_reviewed("demo-2", 3, False)
+            after = self.render()
+            tube = (38, self.panel.HEADER + 2 * self.panel.ROW + 35, self.panel.width() - 76, 26)
+            self.assertEqual(before.copy(*tube), after.copy(*tube))
+            self.assertEqual(self.panel.review_effects["demo-2"][1], point)
+
+    def test_review_click_feedback_stays_inside_selected_tube(self):
+        self.install_review_store()
+        now = time.monotonic() + 1
+        with patch("sessionglow.panel.time.monotonic", return_value=now):
+            self.panel.mark_reviewed("demo-2", 3, True)
+        with patch("sessionglow.panel.time.monotonic", return_value=now + 0.15):
+            feedback = self.render()
+            self.panel.review_effects.clear()
+            plain = self.render()
+        for index in range(5):
+            tube = (38, self.panel.HEADER + index * self.panel.ROW + 35, self.panel.width() - 76, 26)
+            if index == 2:
+                self.assertNotEqual(feedback.copy(*tube), plain.copy(*tube))
+            else:
+                self.assertEqual(feedback.copy(*tube), plain.copy(*tube))
 
 
 if __name__ == "__main__":

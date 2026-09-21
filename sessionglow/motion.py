@@ -3,13 +3,14 @@
 import math
 
 
-# RGB, waveform amplitude, flow speed, jitter, particles, liquid, brightness
+# RGB, waveform amplitude, flow speed, jitter, particles, liquid, brightness, empty
 TARGETS = {
-    "unknown": (98, 126, 145, 0, 0, 0, 0, 0, 0.3),
-    "running": (66, 170, 255, 0.48, 0.55, 0.04, 0.85, 0, 1),
-    "failed": (255, 80, 103, 0, 0, 0.085, 0.65, 0, 0.85),
-    "done": (53, 221, 160, 0, 0.24, 0, 0, 1, 0.85),
-    "waiting": (255, 196, 66, 0.48, 0.65, 0.46, 0.95, 0, 1),
+    "unknown": (98, 126, 145, 0, 0, 0, 0, 0, 0.3, 0),
+    "running": (66, 170, 255, 0.48, 0.55, 0.04, 0.85, 0, 1, 0),
+    "failed": (255, 80, 103, 0, 0, 0.085, 0.65, 0, 0.85, 0),
+    "done": (53, 221, 160, 0, 0.24, 0, 0, 1, 0.85, 0),
+    "waiting": (255, 196, 66, 0.48, 0.65, 0.46, 0.95, 0, 1, 0),
+    "reviewed": (135, 153, 169, 0, 0, 0, 0, 0, 0, 1),
 }
 
 

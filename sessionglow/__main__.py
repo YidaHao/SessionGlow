@@ -44,7 +44,8 @@ def demo_rows(elapsed=0):
     states = ("running", "failed", "done", "waiting", ("running", "waiting", "failed", "done")[int(elapsed / 5) % 4])
     titles = ("构建检索服务与索引", "修复部署流水线", "完成 API 集成测试", "等待数据库迁移确认", "状态切换 · 连续过渡")
     return [{"id": f"demo-{i}", "title": title, "project": f"~/Workspace/{project}",
-             "state": state, "detail": detail, "connected": True, "children": 0, "last_started": 5 - i}
+             "state": state, "detail": detail, "connected": True, "children": 0,
+             "last_started": 5 - i if i < 4 else 1 + int(elapsed / 20)}
             for i, (state, title, project, detail) in enumerate(zip(states, titles,
                 ("SearchEngine", "Deployment", "Backend", "Database", "SessionGlow"),
                 ("", "APIError", "", "等待授权", "每 5 秒切换一次")))]
@@ -125,15 +126,21 @@ def main():
         except (ValueError, OSError) as exc:
             panel.tray.showMessage("SessionGlow", str(exc))
             print(f"SessionGlow: {exc}", file=sys.stderr)
-    store = SessionStore(args.cache) if not args.demo else None
+    store = SessionStore(None if args.demo else args.cache)
+    demo_sequence = 0
     start = time.monotonic()
     last_save = start
 
     def tick():
-        nonlocal last_save
+        nonlocal last_save, demo_sequence
         now = time.monotonic()
         if args.demo:
-            panel.update_rows(demo_rows(now - start)[:settings["max_sessions"]], 0)
+            demo_sequence += 1
+            demo = demo_rows(now - start)
+            store.receive({"instance_id": "demo", "sequence": demo_sequence,
+                           "sessions": [dict(r, updated_at=now * 1000) for r in demo]}, now)
+            by_id = {r["id"]: r for r in store.rows(limit=512, now=now)}
+            panel.update_rows([by_id[r["id"]] for r in demo][:settings["max_sessions"]], 0)
             return
         for _ in range(64):
             try:
@@ -153,6 +160,28 @@ def main():
                 store.save()
             except OSError as exc:
                 print(f"SessionGlow: could not save session history: {exc}", file=sys.stderr)
+
+    def review_session(sid, task_started, reviewed):
+        # Consume waiting snapshots first: an old click/menu must never mark a
+        # task that already started again while the UI was showing the result.
+        tick()
+        previous = store.reviews.get(sid)
+        if not store.set_reviewed(sid, task_started, reviewed):
+            return False
+        try:
+            store.save()
+        except OSError as exc:
+            if previous is None:
+                store.reviews.pop(sid, None)
+            else:
+                store.reviews[sid] = previous
+            store.dirty = True
+            panel.tray.showMessage("SessionGlow", "无法保存审阅标记，请检查历史文件的写入权限。")
+            print(f"SessionGlow: could not save review: {exc}", file=sys.stderr)
+            return False
+        return True
+
+    panel.review_session = review_session
 
     timer = QTimer()
     timer.timeout.connect(tick)

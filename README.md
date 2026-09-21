@@ -44,8 +44,17 @@ All animation stays inside the panel. Create tasks and answer permissions in Ope
 | 🟡 Needs you | Full waveforms with more irregular jitter | Waiting for permission or an answer |
 | 🟢 Done | Slowly flowing green liquid; no electricity or particles | The task has finished |
 | 🔴 Failed | A nearly straight, slightly trembling current; particles stop | Terminal failure or cancellation |
+| ✓ Reviewed | An empty, still tube with a checkmark after the green liquid disperses into particles | You have reviewed this completed task |
 
 Transitions take about **0.8 seconds** and continue from the current frame when interrupted. Gray means no reliable result is available. Disconnection is indicated in the row caption while preserving the last state's color and brightness; it is not treated as completion.
+
+### Mark completed tasks as reviewed
+
+In the current source version, **left-click a green tube** after checking its result. The green liquid breaks into small particles that scatter and disappear, leaving an empty tube labeled `✓ 已审阅` (reviewed). The row stays in place. Once the transition ends, there is no liquid, electricity, particle motion or periodic highlight inside the tube.
+
+To bring it back to your attention, **right-click the reviewed row → `标记为未审阅（恢复已完成）`** (mark unreviewed). Green particles gather back into liquid. A second left-click does not undo the mark accidentally.
+
+Review marks are saved immediately with your local session summaries and survive heartbeats, reconnects and panel restarts. They apply to one task: a new task in the same session clears the old mark. Active, failed or waiting tasks cannot be marked reviewed. Review state is local to SessionGlow and does not change OpenCode's task status or permissions. This feature requires the current source version; the published v0.1.0 package predates it.
 
 ## Quick start
 
