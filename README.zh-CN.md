@@ -21,7 +21,7 @@
 [![Linux](https://img.shields.io/badge/platform-Linux-E95420)](#兼容性)
 [![Latest release](https://img.shields.io/github/v/release/YidaHao/SessionGlow)](https://github.com/YidaHao/SessionGlow/releases/latest)
 
-[下载 v0.1.0](https://github.com/YidaHao/SessionGlow/releases/tag/v0.1.0) · [24 fps 动效](docs/assets/sessionglow-demo.webm) · [安装指南](docs/INSTALL.md) · [使用与排查](docs/USAGE.md)
+[下载 v0.2.0](https://github.com/YidaHao/SessionGlow/releases/tag/v0.2.0) · [24 fps 动效](docs/assets/sessionglow-demo.webm) · [安装指南](docs/INSTALL.md) · [使用与排查](docs/USAGE.md)
 
 </div>
 
@@ -49,20 +49,20 @@
 
 ### 审阅与标记未审阅
 
-当前源码版中，看完结果后 **左键点击绿色灯管**，绿色液体会化为细小粒子，散开并逐渐消失，最后只留下空灯管，并显示 **`✓ 已审阅`**。位置不变，结束后管腔内没有液体、电流、粒子或循环高光，保持静止。
+看完结果后 **左键点击绿色灯管**，绿色液体会化为细小粒子，散开并逐渐消失，最后只留下空灯管，并显示 **`✓ 已审阅`**。位置不变，结束后管腔内没有液体、电流、粒子或循环高光，保持静止。
 
 需要重新提醒自己时，**右键已审阅灯条 →「标记为未审阅（恢复已完成）」**，绿色粒子会重新汇聚，平滑恢复液体。再次左键点击不会误撤销。
 
-标记立即保存到本地会话摘要，心跳、重连和面板重启都会保留；同一会话开始新一轮任务后自动清除，完成后需要重新审阅。运行、失败、待确认时不可标记。审阅只记录你是否看过结果，不改变 OpenCode 任务状态或权限。此功能在当前源码中提供，已发布的 v0.1.0 软件包尚不包含。
+标记立即保存到本地会话摘要，心跳、重连和面板重启都会保留；同一会话开始新一轮任务后自动清除，完成后需要重新审阅。运行、失败、待确认时不可标记。审阅只记录你是否看过结果，不改变 OpenCode 任务状态或权限。v0.2.0 起提供此功能。
 
 ## 快速开始
 
 ### 推荐：安装 Ubuntu 软件包
 
-从 Release 下载 [`sessionglow_0.1.0_amd64.deb`](https://github.com/YidaHao/SessionGlow/releases/download/v0.1.0/sessionglow_0.1.0_amd64.deb)，在下载目录执行：
+从 Release 下载 [`sessionglow_0.2.0_amd64.deb`](https://github.com/YidaHao/SessionGlow/releases/download/v0.2.0/sessionglow_0.2.0_amd64.deb)，在下载目录执行：
 
 ```bash
-sudo apt install ./sessionglow_0.1.0_amd64.deb
+sudo apt install ./sessionglow_0.2.0_amd64.deb
 sessionglow
 ```
 
@@ -75,7 +75,7 @@ sessionglow
 | OpenChamber 自动管理后台 | 等待任务结束，运行 `openchamber restart --port 3000`，替换为实际网页端口 |
 | OpenChamber 连接外部服务 | 重启外部 OpenCode；刷新网页不能重载服务插件 |
 
-OpenChamber 后台可能使用动态端口，不一定是 4096。详细步骤见 [安装指南](docs/INSTALL.md)。AppImage 属于后续计划，v0.1.0 暂不提供。
+OpenChamber 后台可能使用动态端口，不一定是 4096。详细步骤见 [安装指南](docs/INSTALL.md)。AppImage 属于后续计划，v0.2.0 暂不提供。
 
 ### 升级与卸载
 
@@ -114,7 +114,7 @@ OpenCode 插件处理任务和确认事件，向 `127.0.0.1:8790` 发送有数�
 
 | 平台 | 状态 |
 | --- | --- |
-| Ubuntu 22.04.5 / GNOME 42.9 / X11 / amd64 | ✅ v0.1.0 已验证目标 |
+| Ubuntu 22.04.5 / GNOME 42.9 / X11 / amd64 | ✅ 已验证桌面目标 |
 | Ubuntu 24.04 / GNOME / Wayland | ⚠️ 未验证，计划后续测试 |
 | KDE Plasma | ⚠️ 未验证 |
 | 混合 DPI | ⚠️ 未验证 |
@@ -123,9 +123,11 @@ OpenCode 插件处理任务和确认事件，向 `127.0.0.1:8790` 发送有数�
 
 | 接入方式 | 状态 |
 | --- | --- |
-| OpenCode 终端 | ✅ 已在 1.18.31 验证 |
-| `opencode serve` | ✅ 已在 1.18.31 验证，包括认证服务 |
-| OpenChamber | ✅ 自动管理与外部服务两种模式均已验证 |
+| OpenCode 终端 | ✅ 已在 1.18.31 / 1.18.33 验证 |
+| `opencode serve` | ✅ 已验证 v1 及 2.0.19，包括认证服务 |
+| OpenChamber | ✅ 自动管理与外部服务均已验证，包括 2.0.3 + OpenCode 2.0.19 |
+
+**v0.2.0 新增 OpenCode v2 适配**，并保留 v1 接入（对象入口要求 ≥1.18.29）。升级后运行 `sessionglow --install-plugin`，源码安装用 `./run.sh --install-plugin`，或正常打开软件包面板，更新双版本入口。v2 可自动重载受监视的插件，通过 `/health` 确认来源；没有加载时，等任务结束再重启实际后台。终端的 `opencode --version` 不一定是 OpenChamber 使用的版本。[v2 升级说明](docs/INSTALL.md#opencode-2--openchamber-2)。
 
 容器离屏测试不代表 Wayland 桌面已验证。Python、PyQt5 和 Qt 保留各自许可证，MIT 适用于本项目自己的代码。
 
@@ -133,7 +135,7 @@ OpenCode 插件处理任务和确认事件，向 `127.0.0.1:8790` 发送有数�
 
 插件通过 localhost 通信，**不向面板发送提示词正文、回答正文、工具参数或服务凭据**。快照包括会话标题、ID、父子关系、项目路径、状态、时间和来源诊断。标题本身可能含有用户或 OpenCode 提供的文字。
 
-首次连接会查询有限的 OpenCode 近期记录，并使用消息元数据恢复状态。面板最多保存 512 个摘要到 `~/.local/state/sessionglow/sessions.json`。没有遥测，默认不设置开机自启。
+v1 首次连接会查询有限的 OpenCode 近期记录，并使用消息元数据恢复状态。v2 使用会话结果、活动会话元数据、待确认表单/权限和本地保存的任务时间，不读取对话消息。面板最多保存 512 个摘要到 `~/.local/state/sessionglow/sessions.json`。没有遥测，默认不设置开机自启。
 
 ## 配置
 
@@ -187,6 +189,6 @@ sudo apt install python3-pyqt5
 | [安装指南](docs/INSTALL.md) | 软件包、源码、升级、卸载与 OpenChamber 接入 |
 | [使用与排查](docs/USAGE.md) | 控制、排序、外观与连接诊断 |
 | [动效素材](docs/assets/README.md) | 短演示与 Social Preview 的生成方式 |
-| [v0.1.0 说明](docs/releases/v0.1.0.md) | 发布范围、兼容性和已知限制 |
+| [v0.2.0 说明](docs/releases/v0.2.0.md) | OpenCode v2 接入、审阅功能和升级步骤 |
 
 [MIT License](LICENSE) · Copyright © 2026 YidaHao

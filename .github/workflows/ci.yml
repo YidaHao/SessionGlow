@@ -27,11 +27,12 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py' -v
       - name: OpenCode plugin tests
-        run: node --test tests/plugin.test.mjs
+        run: node --test tests/plugin*.test.mjs
       - name: Lint and desktop entry
         run: |
           /usr/bin/python3 -m pyflakes sessionglow tests scripts install.py
           node --check plugin/sessionglow.mjs
+          node --check plugin/sessionglow-v2.mjs
           bash -n run.sh scripts/smoke_deb.sh
           sh -n packaging/sessionglow
           desktop-file-validate packaging/sessionglow.desktop
@@ -74,11 +75,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          RELEASE_TITLE="$(/usr/bin/python3 -c 'import os; from pathlib import Path; print(Path("docs/releases", os.environ["RELEASE_TAG"] + ".md").read_text().splitlines()[0].removeprefix("# SessionGlow "))')"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist/*.deb dist/SHA256SUMS --clobber
           else
             gh release create "$RELEASE_TAG" dist/*.deb dist/SHA256SUMS \
-              --verify-tag --title "$RELEASE_TAG — Ubuntu / GNOME / X11" \
+              --verify-tag --title "$RELEASE_TITLE" \
               --notes-file "docs/releases/$RELEASE_TAG.md"
           fi
       - name: Publish initial roadmap

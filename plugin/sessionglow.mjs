@@ -1,7 +1,8 @@
 // Local session metadata only: no prompt text, tool arguments or answer contents.
 import { randomUUID } from "node:crypto";
+import { setupV2 } from "./sessionglow-v2.mjs";
 
-export default async function SessionGlow({ client, directory = "", serverUrl }) {
+async function SessionGlow({ client, directory = "", serverUrl }) {
   const port = Number(process.env.SESSIONGLOW_PORT || 8790);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return {};
   const instance = randomUUID();
@@ -253,3 +254,6 @@ export default async function SessionGlow({ client, directory = "", serverUrl })
     },
   };
 }
+
+// OpenCode >=1.18.29 calls server(); OpenCode 2.x calls setup(ctx).
+export default { id: "sessionglow", server: SessionGlow, setup: setupV2 };

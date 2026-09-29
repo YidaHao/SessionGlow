@@ -2,11 +2,11 @@
 
 ## Ubuntu package (recommended)
 
-Download `sessionglow_0.1.0_amd64.deb` and `SHA256SUMS` from the [v0.1.0 release](https://github.com/YidaHao/SessionGlow/releases/tag/v0.1.0):
+Download `sessionglow_0.2.0_amd64.deb` and `SHA256SUMS` from the [v0.2.0 release](https://github.com/YidaHao/SessionGlow/releases/tag/v0.2.0):
 
 ```bash
 sha256sum -c SHA256SUMS
-sudo apt install ./sessionglow_0.1.0_amd64.deb
+sudo apt install ./sessionglow_0.2.0_amd64.deb
 sessionglow
 ```
 
@@ -52,7 +52,7 @@ The packaged first launch recreates the plugin entry with its installed path. Se
 
 ### Supported release target
 
-v0.1.0 targets Ubuntu 22.04 / GNOME / X11 / amd64. AppImage is deferred pending portable runtime and lifecycle verification. Qt/Python are system dependencies and retain their respective licenses; MIT applies to SessionGlow's own code.
+v0.2.0 targets Ubuntu 22.04 / GNOME / X11 / amd64 and adds OpenCode v2 support while retaining v1. AppImage is deferred pending portable runtime and lifecycle verification. Qt/Python are system dependencies and retain their respective licenses; MIT applies to SessionGlow's own code.
 
 ## 推荐：通过 Debian 软件包安装
 
@@ -64,7 +64,28 @@ v0.1.0 targets Ubuntu 22.04 / GNOME / X11 / amd64. AppImage is deferred pending 
 
 SessionGlow 分为两个部分：Ubuntu 桌面上的悬浮面板，以及运行在 OpenCode 进程中的插件。插件把真实会话状态发给面板；仅打开面板不会自动发现其他进程里的任务。
 
-已验证：Ubuntu 22.04.5、GNOME/X11、Python 3.10、PyQt5、OpenCode 1.18.31。无需编译或安装 npm 依赖。
+已验证：Ubuntu 22.04.5、GNOME/X11、Python 3.10、PyQt5；v1 接入在 OpenCode 1.18.31/1.18.33 验证，当前源码的 v2 接入在 OpenCode 2.0.19 + OpenChamber 2.0.3 验证。无需编译或安装 npm 依赖。
+
+## OpenCode 2 / OpenChamber 2
+
+OpenCode 2 使用 `id + setup(ctx)` 插件定义、服务器级事件订阅及 `/api/*` 接口；v1 使用 `server()`/旧 hooks。这是实现接口变化，不能只把配置中的 `plugin` 改为 `plugins` 就让旧插件兼容。
+
+v0.2.0 入口同时提供两种实现（v1 对象入口要求 OpenCode ≥ 1.18.29）。软件包升级后执行 `sessionglow --install-plugin`；源码更新后执行：
+
+```bash
+# 在 SessionGlow 仓库根目录
+./run.sh --install-plugin
+```
+
+它更新当前用户的受管 `sessionglow.js`，不改写 OpenChamber 自动生成的 `opencode.managed.json`，也不禁用其他插件。原先直接 re-export 源码的本机入口仍可用；早期安装器生成的“只调用函数”的入口需要更新。
+
+OpenCode 2 会监视配置/插件目录，本机已验证可热加载双版本入口。等几秒后检查 `http://127.0.0.1:8790/health` 的 `sources`。没有出现实际后台来源时，等待任务空闲后重启它；v1 仍需完整重启。不要在运行中的任务上强制重启服务。
+
+**先分清两套二进制**：本机终端 `opencode --version` 是 1.18.33，而 OpenChamber 用 `/home/ch3cooh/.opencode/bin/opencode` 2.0.19。v2 服务的 `/api/info` 返回实际版本；有认证时使用原服务的认证配置，不能仅凭 PATH 中的版本判断。OpenChamber 2 当前管理动态端口，具体值仍以面板来源或进程为准。
+
+v2 新建的空会话会显示灰色待机灯，并按创建时间进入列表；发起任务后按任务时间排序。v2 适配器处理 `session.execution.*`、`permission.*` 和 `form.*`，只认领所属目录的会话。启动时回填该目录最近 32 个会话的元数据，优先用插件本地保存的任务开始时间；初次接入的旧会话没有记录时以创建时间排序。v2 历史/活动/表单回填使用同一服务的 loopback API，需服务以明确的非零 `--port` 启动（OpenChamber 管理后台符合此条件）；没有显式端口时仍订阅实时事件，但不承诺历史回填。
+
+此支持包含在 v0.2.0 `.deb` 中。v0.1.0 的插件不能用于 OpenCode 2，需升级软件包或源码；首次打开新版包会更新受管插件入口，仍需核对实际 OpenCode 进程是否已重载。
 
 ## 1. 源码安装：准备依赖
 
@@ -207,7 +228,7 @@ SESSIONGLOW_PORT=8791 opencode serve --hostname 127.0.0.1 --port 4096
 
 只改灯管绘制：退出并重新打开 SessionGlow 即可。
 
-修改 `plugin/sessionglow.mjs`：完整重启对应的 OpenCode 服务或终端。仅重新访问项目或调用 `/instance/dispose` 不能保证清除模块缓存；不要用它代替插件升级后的完整重启。
+修改插件：v1 需完整重启对应的 OpenCode 服务或终端。v2 支持受监视文件自动重载，先用 `/health` 核实；若依赖文件不在监视范围，仍需在任务结束后重启实际服务。仅刷新网页或调用 v1 的 `/instance/dispose` 不能保证重载。
 
 源码安装的用户先从面板菜单退出，再在原仓库运行：
 

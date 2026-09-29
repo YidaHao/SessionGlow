@@ -22,7 +22,7 @@ without switching terminal tabs.
 [![Linux](https://img.shields.io/badge/platform-Linux-E95420)](#compatibility)
 [![Latest release](https://img.shields.io/github/v/release/YidaHao/SessionGlow)](https://github.com/YidaHao/SessionGlow/releases/latest)
 
-[Download v0.1.0](https://github.com/YidaHao/SessionGlow/releases/tag/v0.1.0) · [24 fps demo](docs/assets/sessionglow-demo.webm) · [Installation](docs/INSTALL.md) · [Usage](docs/USAGE.md)
+[Download v0.2.0](https://github.com/YidaHao/SessionGlow/releases/tag/v0.2.0) · [24 fps demo](docs/assets/sessionglow-demo.webm) · [Installation](docs/INSTALL.md) · [Usage](docs/USAGE.md)
 
 </div>
 
@@ -50,20 +50,20 @@ Transitions take about **0.8 seconds** and continue from the current frame when 
 
 ### Mark completed tasks as reviewed
 
-In the current source version, **left-click a green tube** after checking its result. The green liquid breaks into small particles that scatter and disappear, leaving an empty tube labeled `✓ 已审阅` (reviewed). The row stays in place. Once the transition ends, there is no liquid, electricity, particle motion or periodic highlight inside the tube.
+**Left-click a green tube** after checking its result. The green liquid breaks into small particles that scatter and disappear, leaving an empty tube labeled `✓ 已审阅` (reviewed). The row stays in place. Once the transition ends, there is no liquid, electricity, particle motion or periodic highlight inside the tube.
 
 To bring it back to your attention, **right-click the reviewed row → `标记为未审阅（恢复已完成）`** (mark unreviewed). Green particles gather back into liquid. A second left-click does not undo the mark accidentally.
 
-Review marks are saved immediately with your local session summaries and survive heartbeats, reconnects and panel restarts. They apply to one task: a new task in the same session clears the old mark. Active, failed or waiting tasks cannot be marked reviewed. Review state is local to SessionGlow and does not change OpenCode's task status or permissions. This feature requires the current source version; the published v0.1.0 package predates it.
+Review marks are saved immediately with your local session summaries and survive heartbeats, reconnects and panel restarts. They apply to one task: a new task in the same session clears the old mark. Active, failed or waiting tasks cannot be marked reviewed. Review state is local to SessionGlow and does not change OpenCode's task status or permissions. Available in v0.2.0 and newer.
 
 ## Quick start
 
 ### Ubuntu package — recommended
 
-Download [`sessionglow_0.1.0_amd64.deb`](https://github.com/YidaHao/SessionGlow/releases/download/v0.1.0/sessionglow_0.1.0_amd64.deb) from the release, then:
+Download [`sessionglow_0.2.0_amd64.deb`](https://github.com/YidaHao/SessionGlow/releases/download/v0.2.0/sessionglow_0.2.0_amd64.deb) from the release, then:
 
 ```bash
-sudo apt install ./sessionglow_0.1.0_amd64.deb
+sudo apt install ./sessionglow_0.2.0_amd64.deb
 sessionglow
 ```
 
@@ -76,7 +76,7 @@ Or open **SessionGlow** from your applications menu. A normal first launch regis
 | OpenChamber managed backend | Wait for tasks to finish, then `openchamber restart --port 3000` (your web UI port) |
 | OpenChamber with an external server | Restart the external OpenCode service; a browser refresh cannot reload its plugin |
 
-OpenChamber may use a dynamic backend port rather than 4096. See [installation and integration](docs/INSTALL.md) for authentication and connection details. AppImage is planned, not shipped in v0.1.0.
+OpenChamber may use a dynamic backend port rather than 4096. See [installation and integration](docs/INSTALL.md) for authentication and connection details. AppImage is planned, not shipped in v0.2.0.
 
 Preview without connecting an agent:
 
@@ -121,7 +121,7 @@ Ordering uses the most recent task start. Merely browsing an older conversation 
 
 | Platform | Status |
 | --- | --- |
-| Ubuntu 22.04.5 / GNOME 42.9 / X11 / amd64 | ✅ Tested desktop target for v0.1.0 |
+| Ubuntu 22.04.5 / GNOME 42.9 / X11 / amd64 | ✅ Tested desktop target |
 | Ubuntu 24.04 / GNOME / Wayland | ⚠️ Untested; validation planned |
 | KDE Plasma | ⚠️ Untested |
 | Mixed-DPI displays | ⚠️ Untested |
@@ -130,9 +130,11 @@ Ordering uses the most recent task start. Merely browsing an older conversation 
 
 | Integration | Status |
 | --- | --- |
-| OpenCode terminal | ✅ Tested with 1.18.31 |
-| `opencode serve` | ✅ Tested with 1.18.31, including authentication |
-| OpenChamber | ✅ Tested with managed and external OpenCode servers |
+| OpenCode terminal | ✅ Tested with 1.18.31 / 1.18.33 |
+| `opencode serve` | ✅ Tested with v1 and 2.0.19, including authentication |
+| OpenChamber | ✅ Tested with managed/external servers, including 2.0.3 with OpenCode 2.0.19 |
+
+**v0.2.0 adds OpenCode v2 support** while retaining v1 (object entrypoints require ≥1.18.29). After upgrading, run `sessionglow --install-plugin` (`./run.sh --install-plugin` for source installs) to refresh the dual-version entry, or open the packaged panel normally. V2 can reload watched plugins automatically; use `/health` to verify the actual server source, and restart that server when idle if it has not reloaded. A terminal's `opencode --version` may differ from OpenChamber's bundled/managed binary. [V2 migration details](docs/INSTALL.md#opencode-2--openchamber-2).
 
 Offscreen package tests do not imply Wayland compatibility. Python and PyQt5 are system dependencies; only the project's own code is covered by MIT.
 
@@ -140,7 +142,7 @@ Offscreen package tests do not imply Wayland compatibility. Python and PyQt5 are
 
 SessionGlow communicates over localhost. **Prompt bodies, model responses, tool arguments and service credentials are not sent to the panel.** Snapshots contain session titles, IDs, parent relationships, project paths, states, timestamps and source diagnostics. A title can itself contain text chosen by you or OpenCode.
 
-At initialization, the plugin queries a limited amount of recent OpenCode history and uses its message metadata to restore state. The panel stores at most 512 summaries in `~/.local/state/sessionglow/sessions.json`. There is no telemetry or automatic startup at login.
+At initialization, the v1 plugin queries a limited amount of recent OpenCode history and uses its message metadata to restore state. V2 uses session outcomes, active-session metadata, outstanding forms/permissions and locally stored task-start timestamps; it does not read conversation messages. The panel stores at most 512 summaries in `~/.local/state/sessionglow/sessions.json`. There is no telemetry or automatic startup at login.
 
 ## Configuration
 
@@ -194,6 +196,6 @@ Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tes
 | [Installation](docs/INSTALL.md) | Packages, source setup, upgrades, removal and OpenChamber |
 | [Usage (中文)](docs/USAGE.md) | Controls, ordering, appearance and troubleshooting |
 | [Media](docs/assets/README.md) | Reproduce the short demo and Social Preview |
-| [v0.1.0 release notes](docs/releases/v0.1.0.md) | Scope, compatibility and known limits |
+| [v0.2.0 release notes](docs/releases/v0.2.0.md) | OpenCode v2 support, review marks and upgrade instructions |
 
 [MIT License](LICENSE) · Copyright © 2026 YidaHao

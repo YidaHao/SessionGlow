@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
-import SessionGlow from "../plugin/sessionglow.mjs";
+import plugin from "../plugin/sessionglow.mjs";
+const SessionGlow = plugin.server;
 
 test("explicit lifecycle, child metadata, task ordering and terminal errors over real HTTP", async (t) => {
   const packets = [];

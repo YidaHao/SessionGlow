@@ -25,7 +25,7 @@ Restart the actual OpenCode terminal/server process after installing or modifyin
 
 ```bash
 /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py' -v
-node --test tests/plugin.test.mjs
+node --test tests/plugin*.test.mjs
 /usr/bin/python3 -m pyflakes sessionglow tests scripts install.py
 desktop-file-validate packaging/sessionglow.desktop
 git diff --check
@@ -47,6 +47,10 @@ To verify the plugin with an actual OpenCode server, start SessionGlow and run:
 
 This creates and removes temporary main/subagent sessions using short local shell commands. It does not request a model. Desktop interaction checks require X11 and `xdotool`:
 
+For OpenCode 2 use `/usr/bin/python3 tests/live_opencode_v2.py --binary /path/to/v2/opencode`. It creates an isolated server, verifies the plugin is active, and checks new-session, shell, form reply and error lifecycles without model requests. `--server http://127.0.0.1:PORT` targets an existing local server with `OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD` in the environment; only its synthetic test session is removed afterwards.
+
+Desktop checks:
+
 ```bash
 PYTHONPATH=. /usr/bin/python3 tests/smoke_desktop.py
 ```
@@ -60,6 +64,7 @@ This briefly moves/clicks its own panel and restores the pointer and focus. Run 
 | Location | Responsibility |
 | --- | --- |
 | `plugin/sessionglow.mjs` | OpenCode event handling, bounded history restore, snapshots and heartbeats |
+| `plugin/sessionglow-v2.mjs` | V2 `setup(ctx)`, native event stream, metadata bootstrap and cleanup |
 | `sessionglow/model.py` | Ordering, parent/child aggregation, persistence and connection expiry |
 | `sessionglow/server.py` | Bounded HTTP receiver on loopback; GUI consumes a queue |
 | `sessionglow/motion.py` | Continuous animation parameters, independent of Qt |
@@ -73,6 +78,8 @@ This briefly moves/clicks its own panel and restores the pointer and focus. Run 
 Use `curl -s http://127.0.0.1:8790/health` to check the actual server endpoint, PID, project and visible sessions. `connections` counts project plugin instances, not servers. OpenChamber may use a dynamically assigned backend port.
 
 Add focused event tests in `tests/plugin.test.mjs` or aggregation tests in `tests/test_model.py`. Cover ordering, parent/child relations and terminal errors when they are affected. A generic tool error is not a terminal task failure, and a lost connection is not task completion.
+
+V2 tests are in `tests/plugin-v2.test.mjs`. Its plugin context is narrower than the public client: no `ctx.session.list/active/form`. Do not mock APIs that the actual plugin does not expose. Events use `data`, not v1's `properties`, and may omit top-level `location`; look up the session's actual directory before accepting such an event. `ctx.location` identifies the plugin instance, not all sessions in the server stream. Never let each location claim every server-wide event.
 
 Do not log or send prompt bodies, model responses, tool arguments or credentials. Use synthetic titles and messages in tests and examples. Metadata reads during bootstrap must not delay or overwrite live state.
 

@@ -27,11 +27,21 @@ def plugin_entry(root):
 import {{ existsSync }} from "node:fs";
 import {{ fileURLToPath }} from "node:url";
 const source = {url};
-export default async function SessionGlowEntry(input) {{
-  if (!existsSync(fileURLToPath(source))) return {{}};
-  const {{ default: plugin }} = await import(source);
-  return plugin(input);
+async function load() {{
+  if (existsSync(fileURLToPath(source))) return (await import(source)).default;
 }}
+export default {{
+  id: "sessionglow",
+  async server(input) {{
+    const plugin = await load();
+    if (!plugin) return {{}};
+    return typeof plugin === "function" ? plugin(input) : plugin.server(input);
+  }},
+  async setup(ctx) {{
+    const plugin = await load();
+    if (plugin?.setup) return plugin.setup(ctx);
+  }},
+}};
 '''
 
 

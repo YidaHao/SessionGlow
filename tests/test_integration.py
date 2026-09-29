@@ -50,7 +50,7 @@ class IntegrationTest(unittest.TestCase):
         script = self.root / "entry.mjs"
         script.write_text(target.read_text())
         command = ["node", "--input-type=module", "-e",
-                   "const {default: plugin} = await import(process.argv[1]); console.log(JSON.stringify(await plugin({})));", script.as_uri()]
+                   "const {default: plugin} = await import(process.argv[1]); console.log(JSON.stringify(await plugin.server({})));", script.as_uri()]
         self.assertEqual(subprocess.check_output(command, text=True).strip(), '{"loaded":true}')
         (self.source / "plugin/sessionglow.mjs").unlink()
         self.assertEqual(subprocess.check_output(command, text=True).strip(), "{}")
@@ -58,3 +58,15 @@ class IntegrationTest(unittest.TestCase):
     def test_honors_xdg_config_home(self):
         with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root / "custom")}):
             self.assertEqual(plugin_directory(), self.root / "custom/opencode/plugins")
+
+    def test_entry_delegates_both_v1_and_v2_and_keeps_cleanup(self):
+        (self.source / "plugin/sessionglow.mjs").write_text(
+            'export default {server: async () => ({v1: true}), setup: async ctx => {ctx.loaded = true; return () => {ctx.closed = true}}};\n')
+        target, _ = install_plugin(self.source, self.plugins)
+        script = self.root / "entry.mjs"
+        script.write_text(target.read_text())
+        command = ["node", "--input-type=module", "-e",
+                   "const {default:p} = await import(process.argv[1]); const ctx={}; "
+                   "const cleanup=await p.setup(ctx); cleanup(); console.log(JSON.stringify([await p.server({}),ctx]));",
+                   script.as_uri()]
+        self.assertEqual(subprocess.check_output(command, text=True).strip(), '[{"v1":true},{"loaded":true,"closed":true}]')
