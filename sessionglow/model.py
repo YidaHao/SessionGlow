@@ -146,9 +146,8 @@ class SessionStore:
     def rows(self, limit=5, now=None):
         connected = self.connected_ids(now)
         roots = [r for r in self.sessions.values() if not r["parent_id"]]
-        roots.sort(key=lambda r: (-r["last_started"], r["id"]))
         result = []
-        for root in roots[:limit]:
+        for root in roots:
             children = []
             for child in self.sessions.values():
                 parent = child["parent_id"]
@@ -175,7 +174,10 @@ class SessionStore:
                        connected=root["id"] in connected,
                        children=sum(r["state"] in ("running", "waiting") and r["id"] in connected for r in children))
             result.append(row)
-        return result
+        # Partition by the final aggregated state before applying the display
+        # limit, so an older unreviewed task can displace a recent reviewed one.
+        result.sort(key=lambda row: (row["reviewed"], -row["last_started"], row["id"]))
+        return result[:limit]
 
     def set_reviewed(self, sid, task_started, reviewed, now=None):
         """Reject stale UI actions and active/failed tasks; never change Agent state."""

@@ -29,6 +29,7 @@ def font(size, weight=QFont.Normal):
 class Panel(QWidget):
     HEADER = 76
     ROW = 91
+    REORDER_SECONDS = 0.8
 
     def __init__(self, settings, save_settings, demo=False, review_session=None):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint)
@@ -44,6 +45,10 @@ class Panel(QWidget):
         self.origin_time = time.monotonic()
         self.drag = None
         self.positions = {}
+        self.row_opacities = {}
+        self.row_transitions = {}
+        self.departing = {}
+        self.paint_order = []
         self.setWindowTitle("SessionGlow")
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -161,34 +166,71 @@ class Panel(QWidget):
         event.ignore()
 
     def update_rows(self, rows, connections):
+        rows = rows[:self.settings["max_sessions"]]
         if rows == self.rows and connections == self.connections:
             return
-        self.rows, self.connections = rows, connections
         now = time.monotonic()
+        self.advance_layout(now)
+        initial = not self.motions and not self.isVisible()
+        incoming = {row["id"] for row in rows}
+        for row in self.rows:
+            if row["id"] not in incoming:
+                self.departing[row["id"]] = row
+        self.rows, self.connections = rows, connections
         for index, row in enumerate(rows):
-            if row["id"] not in self.motions:
-                self.motions[row["id"]] = Motion(now)
-                self.positions[row["id"]] = self.HEADER + index * self.ROW
-            self.motions[row["id"]].change(row["state"], now)
-        retained = {r["id"] for r in rows}
-        self.motions = {key: value for key, value in self.motions.items() if key in retained}
-        self.positions = {key: value for key, value in self.positions.items() if key in retained}
+            sid = row["id"]
+            target_y = self.HEADER + index * self.ROW
+            self.departing.pop(sid, None)
+            if sid not in self.motions:
+                self.motions[sid] = Motion(now)
+                self.positions[sid] = target_y if initial else self.HEADER + self.settings["max_sessions"] * self.ROW
+                self.row_opacities[sid] = 1.0 if initial else 0.0
+                self.paint_order.append(sid)
+            self.motions[sid].change(row["state"], now)
+            self.move_row(sid, target_y, 1.0, now)
+        for sid in self.departing:
+            self.move_row(sid, self.HEADER + self.settings["max_sessions"] * self.ROW, 0.0, now)
+        retained = {r["id"]: r for r in rows} | self.departing
         self.review_effects = {key: value for key, value in self.review_effects.items()
                                if key in retained and now - value[0] < 0.9
-                               and next(r for r in rows if r["id"] == key)["state"] in ("done", "reviewed")}
+                               and retained[key]["state"] in ("done", "reviewed")}
         if self.isVisible():
             self.update()
 
+    def move_row(self, sid, y, opacity, now):
+        target = (y, opacity)
+        previous = self.row_transitions.get(sid)
+        if previous and previous[1] == target:
+            return  # Heartbeats and state updates must not restart a move.
+        current = (self.positions[sid], self.row_opacities[sid])
+        if current != target:
+            self.row_transitions[sid] = (current, target, now)
+        else:
+            self.row_transitions.pop(sid, None)
+
+    def advance_layout(self, now):
+        for sid, (start, target, since) in list(self.row_transitions.items()):
+            t = min(1, max(0, (now - since) / self.REORDER_SECONDS))
+            blend = t * t * t * (t * (t * 6 - 15) + 10)
+            self.positions[sid], self.row_opacities[sid] = (
+                target if t == 1 else tuple(a + (b - a) * blend for a, b in zip(start, target)))
+            if t == 1:
+                del self.row_transitions[sid]
+                if sid in self.departing and target[1] == 0:
+                    del self.departing[sid]
+                    del self.positions[sid]
+                    del self.row_opacities[sid]
+                    del self.motions[sid]
+                    self.review_effects.pop(sid, None)
+                    self.paint_order.remove(sid)
+
     def frame(self):
-        if not self.isVisible() or not self.rows:
+        if not self.isVisible() or not (self.rows or self.departing):
             return
         now = time.monotonic()
-        for index, row in enumerate(self.rows):
-            motion = self.motions[row["id"]]
-            dt = max(0, min(0.1, now - motion.last))
+        self.advance_layout(now)
+        for motion in self.motions.values():
             motion.advance(now)
-            y = self.positions[row["id"]]
-            self.positions[row["id"]] = y + (self.HEADER + index * self.ROW - y) * (1 - math.exp(-dt * 12))
         self.update()
 
     def paintEvent(self, _):
@@ -213,20 +255,31 @@ class Panel(QWidget):
         painter.drawText(QRectF(26, 19, 245, 25), "SESSION / GLOW")
         painter.setFont(font(8))
         painter.setPen(QColor("#7c8c9f"))
-        subtitle = "动效预览 · 状态循环" if self.demo else "OPENCODE   /   最近发起的任务"
+        subtitle = "动效预览 · 未审阅优先" if self.demo else "OPENCODE   /   未审阅优先"
         painter.drawText(QRectF(27, 44, 300, 20), subtitle)
         painter.setFont(font(13))
         painter.setPen(QColor("#8496aa"))
         painter.drawText(QRectF(337, 21, 25, 25), Qt.AlignCenter, "···")
         painter.drawText(QRectF(369, 21, 25, 25), Qt.AlignCenter, "−")
         now = time.monotonic()
-        for index in range(self.settings["max_sessions"]):
-            if index < len(self.rows):
-                row = self.rows[index]
-                y = self.positions[row["id"]]
-                self.draw_row(painter, row, y, now)
-            else:
+        self.advance_layout(now)
+        painter.save()
+        painter.setClipRect(QRectF(18, self.HEADER - 3, self.width() - 36,
+                                  self.settings["max_sessions"] * self.ROW + 3))
+        if not self.departing:
+            for index in range(len(self.rows), self.settings["max_sessions"]):
                 self.draw_empty(painter, index, self.HEADER + index * self.ROW)
+        drawable = {r["id"]: r for r in self.rows} | self.departing
+        # Keep stacking order across a move and its reversal. Switching draw
+        # order mid-crossing would visibly snap the overlapping row contents.
+        for sid in self.paint_order:
+            if sid not in drawable:
+                continue
+            painter.save()
+            painter.setOpacity(self.row_opacities[sid])
+            self.draw_row(painter, drawable[sid], self.positions[sid], now)
+            painter.restore()
+        painter.restore()
         footer_y = self.height() - 34
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor("#50cea9" if self.connections else "#64748b"))
@@ -304,7 +357,8 @@ class Panel(QWidget):
         cavity = rect.adjusted(5, 3, -5, -3)
         clip = QPainterPath()
         clip.addRoundedRect(cavity, 7, 7)
-        painter.setClipPath(clip)
+        painter.save()
+        painter.setClipPath(clip, Qt.IntersectClip)
         glow = QRadialGradient(cavity.center(), cavity.width() * 0.55)
         glow.setColorAt(0, color(rgb, 20 * brightness * intensity))
         glow.setColorAt(1, color(rgb, 0))
@@ -409,7 +463,7 @@ class Panel(QWidget):
             painter.drawEllipse(p, 3.4, 3.4)
             painter.setBrush(QColor(232, 252, 255, round(220 * strength)))
             painter.drawEllipse(p, 0.8 + (i % 3) * 0.16, 0.8 + (i % 3) * 0.16)
-        painter.setClipping(False)
+        painter.restore()
         painter.setPen(QPen(QColor(211, 231, 243, 38), 0.8))
         painter.drawLine(QPointF(rect.left() + 14, rect.top() + 3), QPointF(rect.right() - 14, rect.top() + 3))
         for x in (rect.left() - 1, rect.right() - 5):
@@ -433,7 +487,7 @@ class Panel(QWidget):
         cavity = rect.adjusted(5, 3, -5, -3)
         clip = QPainterPath()
         clip.addRoundedRect(cavity, 7, 7)
-        painter.setClipPath(clip)
+        painter.setClipPath(clip, Qt.IntersectClip)
         painter.setPen(Qt.NoPen)
         strength = math.sin(math.pi * progress) ** 0.8
         # Fixed seeds tied to the continuous empty parameter let an interrupted
@@ -456,12 +510,19 @@ class Panel(QWidget):
 
     def row_at(self, point, tube_only=False):
         # Hit-test actual animated positions, including during row reordering.
-        for row in reversed(self.rows[:self.settings["max_sessions"]]):
-            y = self.positions[row["id"]]
+        if not self.HEADER <= point.y() < self.HEADER + self.settings["max_sessions"] * self.ROW:
+            return None
+        active = {row["id"]: row for row in self.rows}
+        for sid in reversed(self.paint_order):
+            if self.row_opacities[sid] < 0.1:
+                continue
+            y = self.positions[sid]
             rect = (QRectF(38, y + 35, self.width() - 76, 26) if tube_only
                     else QRectF(23, y, self.width() - 46, self.ROW - 10))
             if rect.contains(QPointF(point)):
-                return row
+                # A departing row is visual-only and shields rows underneath
+                # from a click meant for the fading old result.
+                return active.get(sid) if self.row_opacities[sid] >= 0.5 else None
         return None
 
     def mark_reviewed(self, sid, task_started, reviewed, point=None):
@@ -470,16 +531,21 @@ class Panel(QWidget):
         if (not self.review_session or not row or row["state"] != expected
                 or row.get("last_started", 0) != task_started):
             return False
-        if not self.review_session(sid, task_started, reviewed):
+        rows = self.review_session(sid, task_started, reviewed)
+        if rows is None:
             return False
         target = "reviewed" if reviewed else "done"
-        self.update_rows([dict(r, state=target, reviewed=reviewed) if r["id"] == sid else r
-                          for r in self.rows], self.connections)
         now = time.monotonic()
+        # Set the outgoing row's final state too, so its dissolve animation
+        # remains visible when the model replaces it with an unreviewed row.
+        self.rows = [dict(r, state=target, reviewed=reviewed) if r["id"] == sid else r for r in self.rows]
+        self.motions[sid].change(target, now)
+        self.update_rows(rows, self.connections)
         previous = self.review_effects.get(sid)
         if previous and now - previous[0] < 0.9:
             point = previous[1]
         self.review_effects[sid] = (now, point or QPointF((self.width() - 76) / 2, 13), reviewed)
+        self.update()
         return True
 
     def open_row_menu(self, row, position):

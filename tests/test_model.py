@@ -24,6 +24,36 @@ class SessionTest(unittest.TestCase):
         store.receive(packet([row("a", started=400, updated=400)], 3), 6)
         self.assertEqual([r["id"] for r in store.rows()], ["a", "b"])
 
+    def test_every_unreviewed_state_precedes_newer_reviewed_sessions(self):
+        store = SessionStore()
+        rows = [row(state="done", started=1000, updated=1000)] + [
+            row(state, state, started=100 - i) for i, state in enumerate(
+                ("running", "done", "failed", "waiting", "unknown"))]
+        store.receive(packet(rows), 0)
+        store.set_reviewed("main", 1000, True, now=1)
+        self.assertEqual([r["id"] for r in store.rows(limit=10, now=1)],
+                         ["running", "done", "failed", "waiting", "unknown", "main"])
+        self.assertEqual([r["id"] for r in store.rows(limit=5, now=1)],
+                         ["running", "done", "failed", "waiting", "unknown"])
+        # No connection or state priority can demote unreviewed rows.
+        self.assertEqual([r["id"] for r in store.rows(limit=10, now=30)],
+                         ["running", "done", "failed", "waiting", "unknown", "main"])
+
+    def test_review_groups_keep_mru_and_undo_or_new_task_returns_to_top(self):
+        store = SessionStore()
+        rows = [row(str(i), "done", started=100 - i) for i in range(7)]
+        store.receive(packet(rows), 0)
+        store.set_reviewed("0", 100, True, now=1)
+        store.set_reviewed("2", 98, True, now=1)
+        self.assertEqual([r["id"] for r in store.rows(limit=10, now=1)], ["1", "3", "4", "5", "6", "0", "2"])
+        self.assertEqual([r["id"] for r in store.rows(now=1)], ["1", "3", "4", "5", "6"])
+        store.receive(packet(rows, seq=2), 2)
+        self.assertEqual([r["id"] for r in store.rows(now=2)], ["1", "3", "4", "5", "6"])
+        store.set_reviewed("0", 100, False, now=2)
+        self.assertEqual([r["id"] for r in store.rows(now=2)], ["0", "1", "3", "4", "5"])
+        store.receive(packet([row("2", "running", started=200, updated=200)], seq=3), 3)
+        self.assertEqual(store.rows(now=3)[0]["id"], "2")
+
     def test_children_wait_and_run_belong_to_root(self):
         store = SessionStore()
         roots = [row(), row("other", started=50)]
@@ -137,7 +167,8 @@ class ReviewTest(unittest.TestCase):
             store.receive(packet([row(state="done", updated=120)], 2), 2)
             store.save()
             restored = SessionStore(cache)
-            reviewed = restored.rows(now=3)[0]
+            self.assertEqual([r["id"] for r in restored.rows(now=3)], ["other", "main"])
+            reviewed = restored.rows(now=3)[1]
             self.assertEqual(reviewed["state"], "reviewed")
             self.assertEqual(reviewed["agent_state"], "done")
             self.assertEqual(restored.sessions["main"]["state"], "done")

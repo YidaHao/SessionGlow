@@ -61,6 +61,89 @@ class PanelTest(unittest.TestCase):
         self.panel.set_count(3)
         self.assertEqual(self.panel.height(), self.panel.HEADER + 3 * self.panel.ROW + 48)
 
+    def test_limit_replacement_slides_and_fades_without_losing_review_effect(self):
+        store = self.install_review_store()
+        extra = dict(demo_rows()[2], id="older", title="Older unreviewed task", last_started=0)
+        store.receive({"instance_id": "test", "sequence": 2, "sessions": [extra]})
+        start = time.monotonic() + 1
+        with patch("sessionglow.panel.time.monotonic", return_value=start):
+            motion = self.panel.motions["demo-2"]
+            self.assertTrue(self.panel.mark_reviewed("demo-2", 3, True))
+            self.assertEqual([r["id"] for r in self.panel.rows], ["demo-0", "demo-1", "demo-3", "demo-4", "older"])
+            self.assertEqual(self.panel.departing["demo-2"]["state"], "reviewed")
+            self.assertIs(self.panel.motions["demo-2"], motion)
+            self.assertEqual(self.panel.positions["demo-2"], self.panel.HEADER + 2 * self.panel.ROW)
+            self.assertEqual(self.panel.positions["older"], self.panel.HEADER + 5 * self.panel.ROW)
+            self.assertEqual(self.panel.row_opacities["older"], 0)
+            self.render()
+        with patch("sessionglow.panel.time.monotonic", return_value=start + 0.4):
+            self.render()
+            self.assertGreater(self.panel.positions["demo-2"], self.panel.HEADER + 2 * self.panel.ROW)
+            self.assertLess(self.panel.positions["demo-2"], self.panel.HEADER + 5 * self.panel.ROW)
+            self.assertAlmostEqual(self.panel.row_opacities["demo-2"], 0.5)
+            self.assertAlmostEqual(self.panel.row_opacities["older"], 0.5)
+            self.assertIn("demo-2", self.panel.review_effects)
+            original_transition = self.panel.row_transitions["demo-2"]
+            self.panel.update_rows([dict(r, connected=False) for r in self.panel.rows], 0)
+            self.assertEqual(self.panel.row_transitions["demo-2"], original_transition)
+        with patch("sessionglow.panel.time.monotonic", return_value=start + 0.9):
+            self.render()
+            self.assertNotIn("demo-2", self.panel.motions)
+            self.assertNotIn("demo-2", self.panel.review_effects)
+            self.assertEqual(self.panel.positions["older"], self.panel.HEADER + 4 * self.panel.ROW)
+            self.assertEqual(self.panel.row_opacities["older"], 1)
+            self.assertEqual(self.panel.row_transitions, {})
+
+    def test_layout_reversal_reuses_position_opacity_motion_and_stacking(self):
+        rows = demo_rows()
+        self.panel.update_rows(rows, 1)
+        initial = time.monotonic()
+        extra = dict(rows[0], id="entering")
+        self.panel.update_rows(rows[1:] + [extra], 1)
+        with patch("sessionglow.panel.time.monotonic", return_value=initial + 0.3):
+            self.render()
+            before_positions = dict(self.panel.positions)
+            before_opacities = dict(self.panel.row_opacities)
+            motion = self.panel.motions["demo-0"]
+            order = list(self.panel.paint_order)
+            self.panel.update_rows(rows, 1)
+            self.assertEqual(self.panel.positions, before_positions)
+            self.assertEqual(self.panel.row_opacities, before_opacities)
+            self.assertEqual(self.panel.paint_order, order)
+            self.assertIs(self.panel.motions["demo-0"], motion)
+            self.assertNotIn("demo-0", self.panel.departing)
+            self.assertIn("entering", self.panel.departing)
+        with patch("sessionglow.panel.time.monotonic", return_value=initial + 1.2):
+            self.render()
+            self.assertNotIn("entering", self.panel.motions)
+            self.assertEqual(self.panel.positions["demo-0"], self.panel.HEADER)
+            self.assertEqual(self.panel.row_opacities["demo-0"], 1)
+
+    def test_departing_rows_do_not_draw_over_header_or_footer(self):
+        self.panel.update_rows(demo_rows(), 1)
+        start = time.monotonic()
+        self.panel.update_rows([], 1)
+        with patch("sessionglow.panel.time.monotonic", return_value=start + 0.3):
+            partial = self.render()
+        with patch("sessionglow.panel.time.monotonic", return_value=start + 1.2):
+            empty = self.render()
+        self.assertEqual(partial.copy(0, 0, self.panel.width(), self.panel.HEADER - 4),
+                         empty.copy(0, 0, self.panel.width(), self.panel.HEADER - 4))
+        self.assertEqual(partial.copy(0, self.panel.height() - 45, self.panel.width(), 45),
+                         empty.copy(0, self.panel.height() - 45, self.panel.width(), 45))
+        self.assertEqual(self.panel.motions, {})
+        self.assertEqual(self.panel.departing, {})
+
+    def test_departing_rows_are_not_clickable_and_shield_rows_below(self):
+        rows = demo_rows()
+        self.panel.update_rows(rows, 1)
+        last = rows[-1]
+        self.panel.update_rows(rows[:-1], 1)
+        self.panel.positions[rows[0]["id"]] = self.panel.positions[last["id"]]
+        point = QPoint(170, round(self.panel.positions[last["id"]] + 48))
+        self.assertIsNone(self.panel.row_at(point, tube_only=True))
+        self.assertIsNone(self.panel.row_at(QPoint(170, self.panel.height() - 20)))
+
     def test_connection_expiry_and_recovery_do_not_change_tube_pixels(self):
         store = SessionStore()
         data = demo_rows()
@@ -101,11 +184,15 @@ class PanelTest(unittest.TestCase):
     def install_review_store(self):
         store = SessionStore()
         store.receive({"instance_id": "test", "sequence": 1, "sessions": demo_rows()})
-        self.panel.review_session = store.set_reviewed
+        def review(sid, stamp, value):
+            if store.set_reviewed(sid, stamp, value):
+                return store.rows(self.panel.settings["max_sessions"])
+            return None
+        self.panel.review_session = review
         self.panel.update_rows(store.rows(), 1)
         return store
 
-    def test_click_review_and_context_unread_keep_order_and_motion(self):
+    def test_click_review_and_context_unread_reorder_without_resetting_motion(self):
         store = self.install_review_store()
         point = QPoint(170, self.panel.HEADER + 2 * self.panel.ROW + 48)
         ordering = [r["id"] for r in self.panel.rows]
@@ -113,13 +200,14 @@ class PanelTest(unittest.TestCase):
         with patch("sessionglow.panel.time.monotonic", return_value=motion.since + 1):
             before = motion.values(time.monotonic())
             QTest.mouseClick(self.panel, Qt.LeftButton, pos=point)
-            self.assertEqual(store.rows()[2]["state"], "reviewed")
-            self.assertEqual(self.panel.rows[2]["state"], "reviewed")
+            self.assertEqual(store.rows()[-1]["state"], "reviewed")
+            self.assertEqual(self.panel.rows[-1]["state"], "reviewed")
             self.assertEqual(motion.values(time.monotonic()), before)
+            self.assertEqual(self.panel.positions["demo-2"], self.panel.HEADER + 2 * self.panel.ROW)
         self.assertIn("demo-2", self.panel.review_effects)
         # A second click is harmless; unread is an explicit context action.
         QTest.mouseClick(self.panel, Qt.LeftButton, pos=point)
-        self.assertEqual(self.panel.rows[2]["state"], "reviewed")
+        self.assertEqual(self.panel.rows[-1]["state"], "reviewed")
         QTest.mouseClick(self.panel, Qt.RightButton, pos=point)
         menu = self.panel.row_menu
         self.addCleanup(menu.close)
@@ -170,7 +258,7 @@ class PanelTest(unittest.TestCase):
             self.assertEqual(motion.values(now + 1)[7], 0)
             self.assertEqual(motion.values(now + 1)[8], 0)
             self.assertEqual(motion.values(now + 1)[9], 1)
-        y = self.panel.HEADER + 2 * self.panel.ROW + 48
+        y = self.panel.HEADER + 4 * self.panel.ROW + 48
         sample = empty.pixelColor(201, y)
         self.assertLess(max(sample.red(), sample.green(), sample.blue()), 55)
         tube = (38, y - 13, self.panel.width() - 76, 26)
@@ -179,7 +267,7 @@ class PanelTest(unittest.TestCase):
             self.assertEqual(empty.copy(*tube), self.render().copy(*tube))
             self.panel.mark_reviewed(row["id"], row["last_started"], False)
         with patch("sessionglow.panel.time.monotonic", return_value=now + 11):
-            restored = self.render().pixelColor(201, y)
+            restored = self.render().pixelColor(201, self.panel.HEADER + 2 * self.panel.ROW + 48)
             self.assertGreater(restored.green(), restored.blue())
 
     def test_undo_during_particle_dissolve_preserves_the_current_frame(self):
@@ -205,9 +293,9 @@ class PanelTest(unittest.TestCase):
             feedback = self.render()
             self.panel.review_effects.clear()
             plain = self.render()
-        for index in range(5):
-            tube = (38, self.panel.HEADER + index * self.panel.ROW + 35, self.panel.width() - 76, 26)
-            if index == 2:
+        for sid in self.panel.paint_order:
+            tube = (38, round(self.panel.positions[sid] + 35), self.panel.width() - 76, 26)
+            if sid == "demo-2":
                 self.assertNotEqual(feedback.copy(*tube), plain.copy(*tube))
             else:
                 self.assertEqual(feedback.copy(*tube), plain.copy(*tube))

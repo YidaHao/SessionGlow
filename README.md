@@ -50,9 +50,9 @@ Transitions take about **0.8 seconds** and continue from the current frame when 
 
 ### Mark completed tasks as reviewed
 
-**Left-click a green tube** after checking its result. The green liquid breaks into small particles that scatter and disappear, leaving an empty tube labeled `✓ 已审阅` (reviewed). The row stays in place. Once the transition ends, there is no liquid, electricity, particle motion or periodic highlight inside the tube.
+**Left-click a green tube** after checking its result. The green liquid breaks into small particles that scatter and disappear, leaving an empty tube labeled `✓ 已审阅` (reviewed). In the current source version, the row also glides below all unreviewed sessions. Once the transition ends, there is no liquid, electricity, particle motion or periodic highlight inside the tube.
 
-To bring it back to your attention, **right-click the reviewed row → `标记为未审阅（恢复已完成）`** (mark unreviewed). Green particles gather back into liquid. A second left-click does not undo the mark accidentally.
+To bring it back to your attention, **right-click the reviewed row → `标记为未审阅（恢复已完成）`** (mark unreviewed). Green particles gather back into liquid and the row returns to the unreviewed group. A second left-click does not undo the mark accidentally.
 
 Review marks are saved immediately with your local session summaries and survive heartbeats, reconnects and panel restarts. They apply to one task: a new task in the same session clears the old mark. Active, failed or waiting tasks cannot be marked reviewed. Review state is local to SessionGlow and does not change OpenCode's task status or permissions. Available in v0.2.0 and newer.
 
@@ -99,7 +99,7 @@ Restart OpenCode after removal. Settings and history remain in your home directo
 
 ## Core features
 
-- **Recent tasks in a stable order:** show 5 main sessions by default, configurable from 1 to 12. Tool events and heartbeats do not reorder them.
+- **Unreviewed first:** all working, waiting, completed, failed and idle rows precede reviewed empty tubes. Each group retains recent-task order. Show 5 main sessions by default, configurable from 1 to 12; heartbeats do not reorder them.
 - **A compact desktop panel:** drag the title bar, toggle always-on-top, hide to the tray, and remember the window position.
 - **Adjustable effects:** change frame rate, opacity and intensity. Hidden panels stop rendering.
 - **Multiple local instances:** aggregate terminal, standalone server and OpenChamber sessions that load the plugin.
@@ -115,7 +115,9 @@ Heartbeats run every 5 seconds; missing updates for about 20 seconds mark a sour
 
 Only main sessions get rows. A child's permission or question can turn its parent's light yellow; a child's completion cannot turn a still-running parent green. Recoverable child/tool errors do not automatically fail the main task. The main task's terminal error survives subsequent idle events.
 
-Ordering uses the most recent task start. Merely browsing an older conversation does not move it to the top. Hover a row to see its full title, project and session ID.
+Ordering first groups all unreviewed sessions before reviewed sessions, then uses the most recent task start within each group. Grouping happens before the display limit: when a reviewed tube no longer fits, it slides out and fades while an older unreviewed session slides in from below. Moves take about 0.8 seconds, and interrupted moves continue from the current position. Merely browsing an older conversation does not move it to the top. Hover a row to see its full title, project and session ID.
+
+Unreviewed-first ordering is currently available from source; the published v0.2.0 package includes review markers but retains the earlier ordering.
 
 ## Compatibility
 

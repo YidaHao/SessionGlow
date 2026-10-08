@@ -139,8 +139,7 @@ def main():
             demo = demo_rows(now - start)
             store.receive({"instance_id": "demo", "sequence": demo_sequence,
                            "sessions": [dict(r, updated_at=now * 1000) for r in demo]}, now)
-            by_id = {r["id"]: r for r in store.rows(limit=512, now=now)}
-            panel.update_rows([by_id[r["id"]] for r in demo][:settings["max_sessions"]], 0)
+            panel.update_rows(store.rows(settings["max_sessions"], now), 0)
             return
         for _ in range(64):
             try:
@@ -167,7 +166,7 @@ def main():
         tick()
         previous = store.reviews.get(sid)
         if not store.set_reviewed(sid, task_started, reviewed):
-            return False
+            return None
         try:
             store.save()
         except OSError as exc:
@@ -178,8 +177,10 @@ def main():
             store.dirty = True
             panel.tray.showMessage("SessionGlow", "无法保存审阅标记，请检查历史文件的写入权限。")
             print(f"SessionGlow: could not save review: {exc}", file=sys.stderr)
-            return False
-        return True
+            return None
+        # Return the full new visible selection, not just a flag: review can
+        # bring an older unreviewed session into the limited display.
+        return store.rows(settings["max_sessions"])
 
     panel.review_session = review_session
 

@@ -63,6 +63,11 @@ def main():
         raise AssertionError(f"Expected {state} in the isolated panel")
 
     def click(button):
+        # Wait for the reviewed row's glide to finish before targeting its new
+        # slot; review/unreview changes its group among the synthetic rows.
+        time.sleep(0.9)
+        rows = request()["sessions"]
+        index = next(i for i, row in enumerate(rows) if row["id"] == "review-test")
         deadline = time.monotonic() + 3
         while True:
             search = subprocess.run(["xdotool", "search", "--all", "--onlyvisible", "--pid", str(process.pid),
@@ -81,7 +86,7 @@ def main():
         _, wid = max(candidates)
         subprocess.run(["xdotool", "windowactivate", "--sync", wid, "windowraise", wid], check=True, timeout=3)
         time.sleep(0.1)
-        subprocess.run(["xdotool", "mousemove", "--window", wid, "170", "124", "click", str(button)],
+        subprocess.run(["xdotool", "mousemove", "--window", wid, "170", str(124 + 91 * index), "click", str(button)],
                        check=True, timeout=3)
 
     try:
@@ -90,12 +95,14 @@ def main():
             start(directory)
             row = {"id": "review-test", "title": "SessionGlow · 审阅测试", "project": "/synthetic",
                    "parent_id": None, "state": "done", "last_started": 100, "updated_at": 110}
-            packet = {"instance_id": "review-test", "sequence": 1, "sessions": [row]}
+            older = dict(row, id="other-test", title="SessionGlow · 未审阅对照", state="failed", last_started=90)
+            packet = {"instance_id": "review-test", "sequence": 1, "sessions": [row, older]}
             request("POST", packet)
             wait_state("done")
             time.sleep(0.9)
             click(1)
             assert wait_state("reviewed")["agent_state"] == "done"
+            assert [r["id"] for r in request()["sessions"]] == ["other-test", "review-test"]
             print("PASS: actual mouse click marks completed task reviewed", flush=True)
             request("POST", dict(packet, sequence=2))
             wait_state("reviewed")
@@ -110,10 +117,11 @@ def main():
             # The row menu has exactly one unread action; keyboard selects it.
             subprocess.run(["xdotool", "key", "Down", "Return"], check=True, timeout=3)
             wait_state("done")
+            assert [r["id"] for r in request()["sessions"]] == ["review-test", "other-test"]
             stop()
             start(directory)
             wait_state("done")
-            print("PASS: heartbeat and restart preserve review; right-click restores completed and persists", flush=True)
+            print("PASS: heartbeat/restart preserve review ordering; right-click restores unread priority and persists", flush=True)
             click(1)
             wait_state("reviewed")
             request("POST", dict(packet, sequence=3, sessions=[dict(row, state="running", last_started=200, updated_at=210)]))
