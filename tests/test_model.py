@@ -201,8 +201,8 @@ class ReviewTest(unittest.TestCase):
         self.assertFalse(store.set_reviewed("main", 100, False, now=4))
         self.assertEqual(store.rows()[0]["state"], "done")
 
-    def test_only_completed_main_sessions_can_be_reviewed(self):
-        for state in ("running", "waiting", "failed", "unknown"):
+    def test_only_terminal_main_sessions_can_be_reviewed(self):
+        for state in ("running", "waiting", "unknown"):
             store = SessionStore()
             store.receive(packet([row(state=state)]), 0)
             self.assertFalse(store.set_reviewed("main", 100, True, now=1), state)
@@ -210,6 +210,24 @@ class ReviewTest(unittest.TestCase):
         store.receive(packet([row(), row("child", "done", parent="main")]), 0)
         self.assertFalse(store.set_reviewed("child", 100, True, now=1))
         self.assertFalse(store.set_reviewed("missing", 100, True))
+
+    def test_failed_review_survives_heartbeat_restart_and_can_be_undone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "history.json"
+            store = SessionStore(cache)
+            store.receive(packet([row(state="failed")]), 0)
+            self.assertTrue(store.set_reviewed("main", 100, True, now=1))
+            store.receive(packet([row(state="failed", updated=120)], 2), 2)
+            store.save()
+            restored = SessionStore(cache)
+            self.assertEqual(restored.rows()[0]["state"], "reviewed")
+            self.assertEqual(restored.rows()[0]["agent_state"], "failed")
+            self.assertTrue(restored.set_reviewed("main", 100, False))
+            self.assertEqual(restored.rows()[0]["state"], "failed")
+            restored.set_reviewed("main", 100, True)
+            restored.receive(packet([row(state="running", started=200, updated=200)]), 3)
+            self.assertEqual(restored.reviews, {})
+            self.assertEqual(restored.rows()[0]["state"], "running")
 
     def test_resumed_child_invalidates_review_and_blocks_review_until_done(self):
         store = SessionStore()

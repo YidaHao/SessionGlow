@@ -193,7 +193,7 @@ class Panel(QWidget):
         retained = {r["id"]: r for r in rows} | self.departing
         self.review_effects = {key: value for key, value in self.review_effects.items()
                                if key in retained and now - value[0] < 0.9
-                               and retained[key]["state"] in ("done", "reviewed")}
+                               and retained[key]["state"] in ("done", "failed", "reviewed")}
         if self.isVisible():
             self.update()
 
@@ -329,8 +329,8 @@ class Panel(QWidget):
             extra = "连接中断 · 上次状态"
         elif row.get("children"):
             extra = f"{row['children']} 个子任务" + (" · " + extra if extra else "")
-        elif self.review_session and row["state"] in ("done", "reviewed"):
-            extra = "点击灯管标记已审阅" if row["state"] == "done" else "右键可标记未审阅"
+        elif self.review_session and row["state"] in ("done", "failed", "reviewed"):
+            extra = "右键可标记未审阅" if row["state"] == "reviewed" else "点击灯管标记已审阅"
         painter.drawText(QRectF(38, y + 63, 165, 14), painter.fontMetrics().elidedText(project, Qt.ElideRight, 165))
         painter.drawText(QRectF(202, y + 63, 179, 14), Qt.AlignRight,
                          painter.fontMetrics().elidedText(extra, Qt.ElideRight, 179))
@@ -527,14 +527,14 @@ class Panel(QWidget):
 
     def mark_reviewed(self, sid, task_started, reviewed, point=None):
         row = next((r for r in self.rows if r["id"] == sid), None)
-        expected = "done" if reviewed else "reviewed"
-        if (not self.review_session or not row or row["state"] != expected
+        expected = ("done", "failed") if reviewed else ("reviewed",)
+        if (not self.review_session or not row or row["state"] not in expected
                 or row.get("last_started", 0) != task_started):
             return False
         rows = self.review_session(sid, task_started, reviewed)
         if rows is None:
             return False
-        target = "reviewed" if reviewed else "done"
+        target = "reviewed" if reviewed else row.get("agent_state", "done")
         now = time.monotonic()
         # Set the outgoing row's final state too, so its dissolve animation
         # remains visible when the model replaces it with an unreviewed row.
@@ -549,14 +549,14 @@ class Panel(QWidget):
         return True
 
     def open_row_menu(self, row, position):
-        if not self.review_session or row["state"] not in ("done", "reviewed"):
+        if not self.review_session or row["state"] not in ("done", "failed", "reviewed"):
             return
         if self.row_menu:
             self.row_menu.close()
             self.row_menu.deleteLater()
         menu = self.row_menu = QMenu(self)
-        reviewed = row["state"] == "done"
-        label = "标记为已审阅" if reviewed else "标记为未审阅（恢复已完成）"
+        reviewed = row["state"] != "reviewed"
+        label = "标记为已审阅" if reviewed else f"标记为未审阅（恢复{LABELS[row.get('agent_state', 'done')]}）"
         action = menu.addAction(label)
         action.triggered.connect(lambda: self.mark_reviewed(row["id"], row.get("last_started", 0), reviewed))
         menu.popup(position)
@@ -578,7 +578,7 @@ class Panel(QWidget):
             self.drag = event.globalPos() - self.frameGeometry().topLeft()
         else:
             row = self.row_at(event.pos(), tube_only=True)
-            if row and row["state"] == "done" and self.review_session:
+            if row and row["state"] in ("done", "failed") and self.review_session:
                 self.pressed_tube = (row["id"], row.get("last_started", 0), event.pos())
 
     def mouseMoveEvent(self, event):
@@ -586,10 +586,10 @@ class Panel(QWidget):
             self.move(event.globalPos() - self.drag)
             return
         row = self.row_at(event.pos())
-        clickable = row and row["state"] in ("done", "reviewed") and self.review_session
+        clickable = row and row["state"] in ("done", "failed", "reviewed") and self.review_session
         self.setCursor(Qt.PointingHandCursor if clickable and self.row_at(event.pos(), tube_only=True) else Qt.ArrowCursor)
         if row:
-            hint = ("点击灯管标记为已审阅" if row["state"] == "done" else "右键选择“标记为未审阅”") if clickable else ""
+            hint = ("右键选择“标记为未审阅”" if row["state"] == "reviewed" else "点击灯管标记为已审阅") if clickable else ""
             self.setToolTip(f"{row['title']}\n{row['project']}\n{row['id']}\n{row.get('detail', '')}\n{hint}".rstrip())
         else:
             self.setToolTip("拖动标题栏移动面板")

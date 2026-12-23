@@ -26,7 +26,7 @@ class SessionStore:
                     if row:
                         self.sessions[row["id"]] = row
                         marker = raw.get("reviewed_task")
-                        if (row["state"] == "done" and not row["parent_id"]
+                        if (row["state"] in ("done", "failed") and not row["parent_id"]
                                 and type(marker) in (int, float) and marker == row["last_started"]):
                             self.reviews[row["id"]] = marker
             except (OSError, ValueError):
@@ -98,7 +98,7 @@ class SessionStore:
             if old is None or row["updated_at"] >= old["updated_at"]:
                 if old:
                     row["last_started"] = max(old["last_started"], row["last_started"])
-                if row["id"] in self.reviews and (row["state"] != "done"
+                if row["id"] in self.reviews and (row["state"] not in ("done", "failed")
                                                    or row["last_started"] != self.reviews[row["id"]]):
                     self.reviews.pop(row["id"])
                     self.dirty = True
@@ -169,7 +169,7 @@ class SessionStore:
                     row["detail"] = next((r["detail"] for r in family if r["state"] == "waiting"), "")
                 elif any(r["state"] == "running" for r in family):
                     state = "running"
-            reviewed = state == "done" and self.reviews.get(root["id"]) == root["last_started"]
+            reviewed = state in ("done", "failed") and self.reviews.get(root["id"]) == root["last_started"]
             row.update(state="reviewed" if reviewed else state, agent_state=state, reviewed=reviewed,
                        connected=root["id"] in connected,
                        children=sum(r["state"] in ("running", "waiting") and r["id"] in connected for r in children))
@@ -180,11 +180,11 @@ class SessionStore:
         return result[:limit]
 
     def set_reviewed(self, sid, task_started, reviewed, now=None):
-        """Reject stale UI actions and active/failed tasks; never change Agent state."""
+        """Reject stale UI actions and nonterminal tasks; never change Agent state."""
         if type(reviewed) is not bool or type(task_started) not in (int, float):
             return False
         row = next((r for r in self.rows(limit=512, now=now) if r["id"] == sid), None)
-        if not row or row["last_started"] != task_started or row["agent_state"] != "done":
+        if not row or row["last_started"] != task_started or row["agent_state"] not in ("done", "failed"):
             return False
         if reviewed:
             self.reviews[sid] = task_started

@@ -219,6 +219,25 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(ordering, [r["id"] for r in self.panel.rows])
         self.assertIs(motion, self.panel.motions["demo-2"])
 
+    def test_failed_click_dissolves_and_context_undo_restores_failure(self):
+        store = self.install_review_store()
+        point = QPoint(170, self.panel.HEADER + self.panel.ROW + 48)
+        motion = self.panel.motions["demo-1"]
+        QTest.mouseClick(self.panel, Qt.LeftButton, pos=point)
+        self.assertEqual(store.rows()[-1]["state"], "reviewed")
+        self.assertEqual(store.rows()[-1]["agent_state"], "failed")
+        self.assertIn("demo-1", self.panel.review_effects)
+        self.assertEqual(motion.state, "reviewed")
+        self.panel.open_row_menu(self.panel.rows[-1], self.panel.mapToGlobal(point))
+        menu = self.panel.row_menu
+        self.addCleanup(menu.close)
+        self.assertIn("恢复任务失败", menu.actions()[0].text())
+        menu.actions()[0].trigger()
+        menu.close()
+        self.assertEqual(store.rows()[1]["state"], "failed")
+        self.assertEqual(self.panel.rows[1]["state"], "failed")
+        self.assertEqual(motion.state, "failed")
+
     def test_hit_testing_uses_animated_positions_and_ignores_noncompleted_rows(self):
         store = self.install_review_store()
         first_tube = QPoint(180, self.panel.HEADER + 48)
